@@ -212,21 +212,21 @@ class SchematicCompilerComponentTest {
         ComponentDefinition outer = wrapDefinition("BareAndOuter", inner);
 
         Fixture parent = topLevelFixture(outer, Set.of("IN"), Set.of("OUT"));
-        parent.schematic().setInputValue(parent.inputsByPort().get("IN"), true);
+        parent.schematic().setInputValue(parent.inputIds().get("IN"), true);
 
         parent.schematic().setUndefinedInputMode(
                 io.github.evilalee.gatelab.model.UndefinedInputMode.IGNORE);
         SchematicCompiler.SimulationResult ignoredResult =
                 SchematicCompiler.compileAndSettle(parent.schematic());
         assertEquals(Value.ONE,
-                ignoredResult.outputValues().get(parent.outputsByPort().get("OUT")));
+                ignoredResult.outputValues().get(parent.outputIds().get("OUT")));
 
         parent.schematic().setUndefinedInputMode(
                 io.github.evilalee.gatelab.model.UndefinedInputMode.ERROR);
         SchematicCompiler.SimulationResult errorResult =
                 SchematicCompiler.compileAndSettle(parent.schematic());
         assertEquals(Value.X,
-                errorResult.outputValues().get(parent.outputsByPort().get("OUT")));
+                errorResult.outputValues().get(parent.outputIds().get("OUT")));
     }
 
     private static ComponentDefinition halfAdderDefinition() {

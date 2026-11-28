@@ -224,32 +224,32 @@ class ComponentExpressionCompilerTest {
         assertThrows(IllegalArgumentException.class, () ->
                 ComponentExpressionCompiler.compile(
                         "X := !X; Y = X", GATES, library.all(),
-                        ComponentExpressionCompiler.CompileOption.BOXED_COMPONENT_INSTANCES,
+                        ComponentExpressionCompiler.CompileOption.BOXED_INSTANCES,
                         false, false));
 
         assertThrows(IllegalArgumentException.class, () ->
                 ComponentExpressionCompiler.compile(
                         "U0 := DFF(X, CLK); X := !X; Y = U0.Q", GATES, library.all(),
-                        ComponentExpressionCompiler.CompileOption.BOXED_COMPONENT_INSTANCES,
+                        ComponentExpressionCompiler.CompileOption.BOXED_INSTANCES,
                         false, false));
 
         assertThrows(IllegalArgumentException.class, () ->
                 ComponentExpressionCompiler.compile(
                         "FB := U0.S; U0 := HA(FB, B); Y = FB", GATES, library.all(),
-                        ComponentExpressionCompiler.CompileOption.BOXED_COMPONENT_INSTANCES,
+                        ComponentExpressionCompiler.CompileOption.BOXED_INSTANCES,
                         false, false));
 
         assertThrows(IllegalArgumentException.class, () ->
                 ComponentExpressionCompiler.compile(
                         "U0 := HA(U0.S, B); Y = U0.C", GATES, library.all(),
-                        ComponentExpressionCompiler.CompileOption.BOXED_COMPONENT_INSTANCES,
+                        ComponentExpressionCompiler.CompileOption.BOXED_INSTANCES,
                         false, false));
 
         ComponentExpressionCompiler.Compilation sequentialLoop =
                 ComponentExpressionCompiler.compile(
                         "FB := U0.Q; U0 := DFF(RESET_N & !FB, CLK); Y = FB",
                         GATES, library.all(),
-                        ComponentExpressionCompiler.CompileOption.BOXED_COMPONENT_INSTANCES,
+                        ComponentExpressionCompiler.CompileOption.BOXED_INSTANCES,
                         false, false);
         assertTrue(sequentialLoop.hasSequentialInstances());
     }
@@ -262,13 +262,13 @@ class ComponentExpressionCompilerTest {
         assertThrows(IllegalArgumentException.class, () ->
                 ComponentExpressionCompiler.compile(
                         "X := X; Y = X", GATES, library.all(),
-                        ComponentExpressionCompiler.CompileOption.BOXED_COMPONENT_INSTANCES,
+                        ComponentExpressionCompiler.CompileOption.BOXED_INSTANCES,
                         true, false));
 
         assertThrows(IllegalArgumentException.class, () ->
                 ComponentExpressionCompiler.compile(
                         "A := B; B := A; Y = A", GATES, library.all(),
-                        ComponentExpressionCompiler.CompileOption.BOXED_COMPONENT_INSTANCES,
+                        ComponentExpressionCompiler.CompileOption.BOXED_INSTANCES,
                         true, false));
 
         assertThrows(IllegalArgumentException.class, () ->
