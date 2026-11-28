@@ -225,4 +225,25 @@ class SpecEvaluatorTest {
         assertTrue(ruleError.getMessage().contains("exactly out and expr"));
     }
 
+    @Test
+    void deeplyNestedOrExcessiveSpecExpressionsThrowSpecExceptionInsteadOfStackOverflow() {
+        int deep = SpecEvaluator.MAX_NESTING_DEPTH + 32;
+        String nestedParens = "(".repeat(deep) + "A" + ")".repeat(deep);
+        SpecEvaluator.SpecException parenError = assertThrows(
+                SpecEvaluator.SpecException.class,
+                () -> spec(List.of("A"), List.of("Y"), nestedParens));
+        assertTrue(parenError.getMessage().contains("nesting depth"));
+
+        String nestedUnary = "!".repeat(deep) + "A";
+        SpecEvaluator.SpecException unaryError = assertThrows(
+                SpecEvaluator.SpecException.class,
+                () -> spec(List.of("A"), List.of("Y"), nestedUnary));
+        assertTrue(unaryError.getMessage().contains("nesting depth"));
+
+        String excessiveOps = "A + ".repeat(SpecEvaluator.MAX_OPERATORS + 5) + "A";
+        assertThrows(
+                SpecEvaluator.SpecException.class,
+                () -> spec(List.of("A"), List.of("Y"), excessiveOps));
+    }
+
 }

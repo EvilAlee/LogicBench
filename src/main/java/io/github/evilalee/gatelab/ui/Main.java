@@ -11,11 +11,14 @@ import io.github.evilalee.gatelab.sim.SignalRecorder;
 import io.github.evilalee.gatelab.synth.layout.TidyCircuitService;
 import io.github.evilalee.gatelab.synth.CircuitDescriber;
 import io.github.evilalee.gatelab.synth.FeedbackCircuitExtractor;
+import io.github.evilalee.gatelab.synth.VhdlExporter;
+import io.github.evilalee.gatelab.util.AtomicFiles;
 
 import javax.swing.AbstractAction;
 import javax.swing.AbstractCellEditor;
 import javax.swing.JComboBox;
 import javax.swing.SwingUtilities;
+import javax.swing.SwingWorker;
 import javax.swing.Timer;
 import javax.swing.BorderFactory;
 import javax.swing.ButtonGroup;
@@ -48,9 +51,11 @@ import javax.swing.table.TableCellEditor;
 import javax.swing.tree.DefaultMutableTreeNode;
 import javax.swing.tree.TreePath;
 import javax.swing.filechooser.FileFilter;
+import javax.swing.filechooser.FileNameExtensionFilter;
 import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.Container;
+import java.awt.Cursor;
 import java.awt.Dimension;
 import java.awt.GraphicsEnvironment;
 import java.awt.Insets;
@@ -68,12 +73,16 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
 /** Swing application entry point for the LogicBench desktop window. */
 public final class Main {
     private static final int WINDOW_WIDTH = 1200;
     private static final int WINDOW_HEIGHT = 800;
+    private static final AtomicBoolean REPORTING_UNCAUGHT = new AtomicBoolean(false);
 
     private Main() {
     }
@@ -87,9 +96,50 @@ public final class Main {
             System.setProperty("sun.java2d.pmoffscreen", "false");
         }
 
+        installUncaughtExceptionHandler();
         boolean galleryMode = Arrays.asList(args).contains("--gallery");
         AppIcons.load(); // Decode the small classpath icons before the event-dispatch thread starts.
         javax.swing.SwingUtilities.invokeLater(() -> showWindow(galleryMode));
+    }
+
+    static void installUncaughtExceptionHandler() {
+        Thread.setDefaultUncaughtExceptionHandler(Main::handleUncaughtThrowable);
+    }
+
+    static void handleUncaughtThrowable(Thread thread, Throwable throwable) {
+        String threadName = thread == null ? "unknown" : thread.getName();
+        System.err.println("Uncaught exception on thread '" + threadName + "': " + throwable);
+        throwable.printStackTrace(System.err);
+        if (GraphicsEnvironment.isHeadless()
+                || !REPORTING_UNCAUGHT.compareAndSet(false, true)) {
+            return;
+        }
+        Runnable notifyUser = () -> {
+            try {
+                String detail = throwable.getMessage();
+                if (detail == null || detail.isBlank()) {
+                    detail = throwable.getClass().getSimpleName();
+                } else if (detail.length() > 300) {
+                    detail = detail.substring(0, 300) + "...";
+                }
+                JOptionPane.showMessageDialog(
+                        null,
+                        "An unexpected error occurred: " + detail,
+                        "Unexpected error",
+                        JOptionPane.ERROR_MESSAGE);
+            } finally {
+                REPORTING_UNCAUGHT.set(false);
+            }
+        };
+        if (SwingUtilities.isEventDispatchThread()) {
+            notifyUser.run();
+        } else {
+            SwingUtilities.invokeLater(notifyUser);
+        }
+    }
+
+    static String formatStartupLibraryNotices(List<String> notices) {
+        return String.join(System.lineSeparator(), notices);
     }
 
     private static void showWindow(boolean galleryMode) {
@@ -139,7 +189,7 @@ public final class Main {
         List<String> startupLibraryNotices = canvas.componentLibrary().notices();
         if (!startupLibraryNotices.isEmpty()) {
             SwingUtilities.invokeLater(() -> JOptionPane.showMessageDialog(
-                    frame, String.join("\\n", startupLibraryNotices),
+                    frame, formatStartupLibraryNotices(startupLibraryNotices),
                     "Component library", JOptionPane.INFORMATION_MESSAGE));
         }
         return frame;
@@ -253,6 +303,10 @@ public final class Main {
         file.add(fileItem("Save As...", KeyEvent.VK_S, InputEvent.SHIFT_DOWN_MASK,
                 () -> saveAs(frame, canvas, document)));
         file.addSeparator();
+        JMenuItem exportVhdl = new JMenuItem("Export VHDL...");
+        exportVhdl.addActionListener(event -> exportVhdl(frame, canvas, document));
+        file.add(exportVhdl);
+        file.addSeparator();
         JMenuItem exit = new JMenuItem("Exit");
         exit.addActionListener(event -> requestClose(frame, canvas, document));
         file.add(exit);
@@ -274,7 +328,7 @@ public final class Main {
 
         JMenuItem tidy = new JMenuItem("Tidy circuit");
         tidy.setEnabled(hasTidyableGate(canvas.schematic()));
-        tidy.addActionListener(event -> tidyCircuit(frame, canvas));
+        tidy.addActionListener(event -> tidyCircuit(frame, canvas, tidy));
         Schematic[] observedSchematic = {null};
         Runnable updateTidyEnabled = () ->
                 tidy.setEnabled(hasTidyableGate(canvas.schematic()));
@@ -414,24 +468,93 @@ public final class Main {
         return hasGate && (!hasClock || FeedbackCircuitExtractor.hasFeedback(schematic));
     }
 
-    private static void tidyCircuit(JFrame frame, CanvasPanel canvas) {
+    private static void tidyCircuit(
+            JFrame frame, CanvasPanel canvas, JMenuItem tidyMenuItem) {
+        if (frame == null || GraphicsEnvironment.isHeadless()) {
+            runTidySynchronously(frame, canvas);
+            return;
+        }
+        Schematic snapshot = canvas.schematic().copy();
+        long expectedRevision = canvas.schematic().modificationCount();
+        List<io.github.evilalee.gatelab.model.GateDef> gates = GateLibrary.load().all();
+        if (tidyMenuItem != null) {
+            tidyMenuItem.setEnabled(false);
+        }
+        Cursor previousCursor = frame.getCursor();
+        frame.setCursor(Cursor.getPredefinedCursor(Cursor.WAIT_CURSOR));
+        canvas.setStatusMessage("Tidying circuit...");
+
+        new SwingWorker<TidyCircuitService.TidyResult, Void>() {
+            @Override
+            protected TidyCircuitService.TidyResult doInBackground() {
+                return TidyCircuitService.tidy(snapshot, gates);
+            }
+
+            @Override
+            protected void done() {
+                frame.setCursor(previousCursor);
+                if (tidyMenuItem != null) {
+                    tidyMenuItem.setEnabled(hasTidyableGate(canvas.schematic()));
+                }
+                try {
+                    TidyCircuitService.TidyResult result = get();
+                    if (canvas.schematic().modificationCount() != expectedRevision) {
+                        canvas.setStatusMessage(
+                                "Tidy cancelled because the circuit changed while tidying.");
+                        return;
+                    }
+                    applyTidyResult(frame, canvas, result);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    canvas.setStatusMessage("Tidy circuit interrupted.");
+                } catch (ExecutionException execution) {
+                    Throwable cause = execution.getCause();
+                    if (cause instanceof IllegalArgumentException
+                            || cause instanceof IllegalStateException) {
+                        reportTidyFailure(frame, canvas, (RuntimeException) cause);
+                    } else if (cause instanceof RuntimeException runtime) {
+                        throw runtime;
+                    } else if (cause instanceof Error error) {
+                        throw error;
+                    } else {
+                        reportTidyFailure(frame, canvas,
+                                new IllegalStateException(cause == null ? null : cause.getMessage(), cause));
+                    }
+                }
+            }
+        }.execute();
+    }
+
+    private static void runTidySynchronously(JFrame frame, CanvasPanel canvas) {
         try {
             TidyCircuitService.TidyResult result = TidyCircuitService.tidy(
                     canvas.schematic(), GateLibrary.load().all());
-            canvas.replaceWithTidiedCircuit(result.schematic());
-            String message = result.feedbackCircuit()
-                    ? result.verificationMessage()
-                    : "Tidy complete. " + result.verificationMessage()
-                            + " Gate facings reset to EAST.";
-            canvas.setStatusMessage(message);
-            if (!GraphicsEnvironment.isHeadless()) {
-                JOptionPane.showMessageDialog(
-                        frame, message, "Tidy circuit", JOptionPane.INFORMATION_MESSAGE);
-            }
+            applyTidyResult(frame, canvas, result);
         } catch (IllegalArgumentException | IllegalStateException exception) {
-            String message = exception.getMessage() == null
-                    ? "The current circuit cannot be tidied." : exception.getMessage();
-            canvas.setStatusMessage("Tidy circuit failed: " + message);
+            reportTidyFailure(frame, canvas, exception);
+        }
+    }
+
+    private static void applyTidyResult(
+            JFrame frame, CanvasPanel canvas, TidyCircuitService.TidyResult result) {
+        canvas.replaceWithTidiedCircuit(result.schematic());
+        String message = result.feedbackCircuit()
+                ? result.verificationMessage()
+                : "Tidy complete. " + result.verificationMessage()
+                        + " Gate facings reset to EAST.";
+        canvas.setStatusMessage(message);
+        if (!GraphicsEnvironment.isHeadless()) {
+            JOptionPane.showMessageDialog(
+                    frame, message, "Tidy circuit", JOptionPane.INFORMATION_MESSAGE);
+        }
+    }
+
+    private static void reportTidyFailure(
+            JFrame frame, CanvasPanel canvas, RuntimeException exception) {
+        String message = exception.getMessage() == null
+                ? "The current circuit cannot be tidied." : exception.getMessage();
+        canvas.setStatusMessage("Tidy circuit failed: " + message);
+        if (!GraphicsEnvironment.isHeadless()) {
             JOptionPane.showMessageDialog(
                     frame, message, "Cannot tidy circuit", JOptionPane.ERROR_MESSAGE);
         }
@@ -471,7 +594,7 @@ public final class Main {
         return createSimulateMenu(canvas, new DocumentState());
     }
 
-    private static JMenu createSimulateMenu(CanvasPanel canvas, DocumentState document) {
+    static JMenu createSimulateMenu(CanvasPanel canvas, DocumentState document) {
         JMenu simulate = new JMenu("Simulate");
         JMenuItem reset = new JMenuItem("Reset");
         reset.addActionListener(event -> canvas.resetSimulation());
@@ -632,62 +755,80 @@ public final class Main {
 
     private static void createNew(
             JFrame frame, CanvasPanel canvas, DocumentState document) {
-        stopClockTicks(document);
-        if (!confirmUnsavedChanges(frame, canvas, document)) {
-            return;
+        createNew(frame, canvas, document,
+                () -> confirmUnsavedChanges(frame, canvas, document));
+    }
+
+    static boolean createNew(
+            JFrame frame,
+            CanvasPanel canvas,
+            DocumentState document,
+            java.util.function.BooleanSupplier confirmProceed) {
+        if (!confirmProceed.getAsBoolean()) {
+            return false;
         }
+        stopClockTicks(document);
         Schematic fresh = new Schematic(GateLibrary.load().all());
         document.file = null;
         document.savedModificationCount = fresh.modificationCount();
         canvas.clearSignalHistory();
         canvas.replaceSchematic(fresh);
+        return true;
     }
 
     private static void openDocument(
             JFrame frame, CanvasPanel canvas, DocumentState document) {
-        stopClockTicks(document);
         JFileChooser chooser = schematicChooser();
         if (chooser.showOpenDialog(frame) != JFileChooser.APPROVE_OPTION) {
             return;
         }
+        openFileInto(frame, canvas, document, chooser.getSelectedFile().toPath(),
+                () -> confirmUnsavedChanges(frame, canvas, document));
+    }
 
-        Path selected = chooser.getSelectedFile().toPath();
+    static boolean openFileInto(
+            JFrame frame,
+            CanvasPanel canvas,
+            DocumentState document,
+            Path selected,
+            java.util.function.BooleanSupplier confirmProceed) {
         final Schematic loaded;
         final List<String> definitionNotices;
         try {
-            String json = Files.readString(selected);
-            SchematicJson.LoadResult result = SchematicJson.fromJsonWithNotices(
-                    json, GateLibrary.load().all(), canvas.componentLibrary());
+            SchematicJson.LoadResult result = SchematicJson.readFileWithNotices(
+                    selected, GateLibrary.load().all(), canvas.componentLibrary());
             loaded = result.schematic();
             definitionNotices = result.notices();
-        } catch (IOException | IllegalArgumentException exception) {
+        } catch (IOException | IllegalArgumentException | IllegalStateException exception) {
             showFileError(frame, "Could not open schematic", exception);
-            return;
+            return false;
         }
 
-        if (!confirmUnsavedChanges(frame, canvas, document)) {
-            return;
+        if (!confirmProceed.getAsBoolean()) {
+            return false;
         }
+        stopClockTicks(document);
         document.file = selected;
         document.savedModificationCount = loaded.modificationCount();
         canvas.clearSignalHistory();
         canvas.replaceSchematic(loaded);
-        if (!definitionNotices.isEmpty()) {
+        if (!definitionNotices.isEmpty() && !GraphicsEnvironment.isHeadless()) {
             JOptionPane.showMessageDialog(
                     frame,
                     String.join(System.lineSeparator(), definitionNotices),
                     "Component definition versions",
                     JOptionPane.WARNING_MESSAGE);
         }
+        return true;
     }
 
-    private static boolean saveDocument(
+    static boolean saveDocument(
             JFrame frame, CanvasPanel canvas, DocumentState document) {
         if (document.file == null) {
             return saveAs(frame, canvas, document);
         }
         try {
-            Files.writeString(document.file, SchematicJson.toJson(canvas.schematic()));
+            AtomicFiles.writeString(document.file, SchematicJson.toJson(canvas.schematic()));
             document.savedModificationCount = canvas.schematic().modificationCount();
             updateTitle(frame, canvas, document);
             return true;
@@ -717,7 +858,7 @@ public final class Main {
             return false;
         }
         try {
-            Files.writeString(selected, SchematicJson.toJson(canvas.schematic()));
+            AtomicFiles.writeString(selected, SchematicJson.toJson(canvas.schematic()));
             document.file = selected;
             document.savedModificationCount = canvas.schematic().modificationCount();
             updateTitle(frame, canvas, document);
@@ -726,6 +867,97 @@ public final class Main {
             showFileError(frame, "Could not save schematic", exception);
             return false;
         }
+    }
+
+    private static void exportVhdl(
+            JFrame frame, CanvasPanel canvas, DocumentState document) {
+        String sourceFileName = document.file == null
+                ? null : document.file.getFileName().toString();
+        final VhdlExporter.Export exported;
+        try {
+            exported = VhdlExporter.export(canvas.schematic(), sourceFileName);
+        } catch (IllegalArgumentException | IllegalStateException exception) {
+            showFileError(frame, "Could not export VHDL", exception);
+            return;
+        }
+
+        JFileChooser chooser = new JFileChooser();
+        chooser.setDialogTitle("Export VHDL");
+        chooser.setAcceptAllFileFilterUsed(false);
+        chooser.setFileFilter(new FileNameExtensionFilter("VHDL source (*.vhd)", "vhd"));
+        String defaultName = exported.entityName() + ".vhd";
+        Path defaultPath = document.file == null
+                ? Path.of(defaultName)
+                : document.file.resolveSibling(defaultName);
+        chooser.setSelectedFile(defaultPath.toFile());
+        if (chooser.showSaveDialog(frame) != JFileChooser.APPROVE_OPTION) {
+            return;
+        }
+
+        Path selected = withVhdlExtension(chooser.getSelectedFile().toPath());
+        if (Files.exists(selected)
+                && JOptionPane.showConfirmDialog(frame,
+                        "Replace the existing VHDL file?", "Confirm Export VHDL",
+                        JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE)
+                        != JOptionPane.YES_OPTION) {
+            return;
+        }
+
+        boolean writeTestbench = false;
+        if (exported.hasTestbench()) {
+            Path tbPath = companionTestbenchPath(selected);
+            int choice = JOptionPane.showConfirmDialog(
+                    frame,
+                    "Also export self-checking VHDL testbench (" + tbPath.getFileName() + ")?",
+                    "Export VHDL Testbench",
+                    JOptionPane.YES_NO_OPTION,
+                    JOptionPane.QUESTION_MESSAGE);
+            writeTestbench = choice == JOptionPane.YES_OPTION;
+        }
+
+        try {
+            writeVhdlExport(exported, selected, writeTestbench);
+            String summary = writeTestbench
+                    ? "Exported VHDL to " + selected.getFileName()
+                            + " (+ " + companionTestbenchPath(selected).getFileName() + ")."
+                    : "Exported VHDL to " + selected.getFileName() + ".";
+            canvas.setStatusMessage(summary);
+        } catch (IOException exception) {
+            showFileError(frame, "Could not export VHDL", exception);
+        }
+    }
+
+    static VhdlExporter.Export writeVhdlExport(
+            Schematic schematic, String sourceFileName, Path targetFile, boolean writeTestbench)
+            throws IOException {
+        VhdlExporter.Export exported = VhdlExporter.export(schematic, sourceFileName);
+        writeVhdlExport(exported, withVhdlExtension(targetFile), writeTestbench);
+        return exported;
+    }
+
+    private static void writeVhdlExport(
+            VhdlExporter.Export exported, Path targetFile, boolean writeTestbench)
+            throws IOException {
+        AtomicFiles.writeString(targetFile, exported.text());
+        if (writeTestbench && exported.hasTestbench()) {
+            AtomicFiles.writeString(companionTestbenchPath(targetFile), exported.testbench());
+        }
+    }
+
+    static Path companionTestbenchPath(Path vhdlFile) {
+        String name = vhdlFile.getFileName().toString();
+        int dot = name.lastIndexOf('.');
+        String stem = dot > 0 ? name.substring(0, dot) : name;
+        return vhdlFile.resolveSibling(stem + "_tb.vhd");
+    }
+
+    private static Path withVhdlExtension(Path path) {
+        String name = path.getFileName().toString();
+        String lower = name.toLowerCase(Locale.ROOT);
+        if (!lower.endsWith(".vhd") && !lower.endsWith(".vhdl")) {
+            return path.resolveSibling(name + ".vhd");
+        }
+        return path;
     }
 
     private static Path withExtension(Path path) {
@@ -825,27 +1057,44 @@ public final class Main {
 
     private static void updateTitle(
             JFrame frame, CanvasPanel canvas, DocumentState document) {
+        if (frame == null) {
+            return;
+        }
         String fileName = document.file == null
                 ? "Untitled" : document.file.getFileName().toString();
         frame.setTitle("LogicBench - " + fileName + (isDirty(canvas, document) ? "*" : ""));
     }
 
     private static void showFileError(JFrame frame, String title, Exception exception) {
-        JOptionPane.showMessageDialog(frame, exception.getMessage(),
-                title, JOptionPane.ERROR_MESSAGE);
+        if (!GraphicsEnvironment.isHeadless()) {
+            JOptionPane.showMessageDialog(frame, exception.getMessage(),
+                    title, JOptionPane.ERROR_MESSAGE);
+        }
     }
 
     private record EditorContent(
             Container component, Consumer<Boolean> waveformVisibility) {
     }
 
-    private static final class DocumentState {
+    static final class DocumentState {
         private Path file;
         private long savedModificationCount;
         private Schematic observedSchematic;
         private Runnable titleListener;
         private Timer clockTimer;
         private JCheckBoxMenuItem ticksEnabledItem;
+
+        void setFile(Path file) {
+            this.file = file;
+        }
+
+        Path file() {
+            return file;
+        }
+
+        boolean isClockRunning() {
+            return clockTimer != null && clockTimer.isRunning();
+        }
     }
 
     private static JMenu menuWithDisabledItems(String title, String... items) {

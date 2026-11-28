@@ -275,9 +275,13 @@ public final class SchematicClipboard {
     }
 
     private static void requireCompatibleDefinitions(Schematic target, Schematic source) {
+        Set<String> activeNames = target.referencedComponentDefinitionNames();
         Map<String, ComponentDefinition> existing = target.componentDefinitions();
         for (Map.Entry<String, ComponentDefinition> entry
                 : source.componentDefinitions().entrySet()) {
+            if (!activeNames.contains(entry.getKey())) {
+                continue;
+            }
             ComponentDefinition previous = existing.get(entry.getKey());
             if (previous != null && !previous.hash().equals(entry.getValue().hash())) {
                 throw new IllegalArgumentException(

@@ -1,6 +1,7 @@
 package io.github.evilalee.gatelab.model;
 
 import io.github.evilalee.gatelab.io.GateLibrary;
+import io.github.evilalee.gatelab.io.SchematicJson;
 import io.github.evilalee.gatelab.sim.SchematicCompiler;
 import org.junit.jupiter.api.Test;
 
@@ -107,6 +108,87 @@ class SchematicComponentInstanceSelectionTest {
         assertEquals(beforeMove, original);
         assertEquals(originalWires, schematic.wires());
         assertOutputHigh(schematic, fixture.probeId());
+    }
+
+    @Test
+    void deletingOneInstanceOnSharedNetPreservesRemainingBusAndPrunesDanglingBranch() {
+        ComponentDefinition definition = passThroughDefinition();
+        Schematic schematic = new Schematic(GATES);
+        ComponentInstance keep = schematic.addInstance(definition, "KEEP", 300, 200, Facing.EAST);
+        ComponentInstance drop = schematic.addInstance(definition, "DROP", 300, 340, Facing.EAST);
+
+        ComponentInstance.PinGeometry keepIn = keep.geometry(definition).pins().stream()
+                .filter(pin -> pin.name().equals("A")).findFirst().orElseThrow();
+        ComponentInstance.PinGeometry keepOut = keep.geometry(definition).pins().stream()
+                .filter(pin -> pin.name().equals("Y")).findFirst().orElseThrow();
+        ComponentInstance.PinGeometry dropIn = drop.geometry(definition).pins().stream()
+                .filter(pin -> pin.name().equals("A")).findFirst().orElseThrow();
+
+        int sourceX = keepIn.x() - 80;
+        int tapX = keepIn.x() - 40;
+        int probeX = keepOut.x() + 40;
+        addInputAt(schematic, "shared-src", sourceX, keepIn.y());
+        addOutputAt(schematic, "keep-probe", probeX, keepOut.y());
+        schematic.setInputValue("shared-src", true);
+
+        // Unsplit horizontal trunk from shared-src -> keepIn, plus L-branch at tapX -> dropIn.
+        WireSegment trunk = new WireSegment(sourceX, keepIn.y(), keepIn.x(), keepIn.y());
+        WireSegment branchDown = new WireSegment(tapX, keepIn.y(), tapX, dropIn.y());
+        WireSegment branchIn = new WireSegment(tapX, dropIn.y(), dropIn.x(), dropIn.y());
+        WireSegment outWire = new WireSegment(keepOut.x(), keepOut.y(), probeX, keepOut.y());
+        schematic.addWire(trunk);
+        schematic.addWire(branchDown);
+        schematic.addWire(branchIn);
+        schematic.addWire(outWire);
+        assertOutputHigh(schematic, "keep-probe");
+
+        assertTrue(schematic.remove(drop.id()));
+
+        assertEquals(List.of(keep), schematic.componentInstances());
+        assertTrue(schematic.wires().contains(trunk),
+                "shared trunk between source and surviving instance must remain");
+        assertTrue(schematic.wires().contains(outWire));
+        assertFalse(schematic.wires().contains(branchDown),
+                "dangling vertical branch to deleted instance must be pruned");
+        assertFalse(schematic.wires().contains(branchIn),
+                "dangling horizontal branch to deleted instance must be pruned");
+        assertOutputHigh(schematic, "keep-probe");
+    }
+
+    @Test
+    void deletingLastInstancePrunesOrphanedDefinitionWhilePreservingUndoAndJsonFiltering() {
+        ComponentDefinition firstDef = passThroughDefinition();
+        Schematic secondInternal = new Schematic(GATES);
+        secondInternal.add(new PlacedComponent(
+                "in-B", "input", 100, 100, Facing.EAST, Map.of(), "B"));
+        secondInternal.add(new PlacedComponent(
+                "out-Z", "output", 260, 100, Facing.EAST, Map.of(), "Z"));
+        Connectivity.PinPosition inB = pin(secondInternal, "in-B", "out");
+        Connectivity.PinPosition outZ = pin(secondInternal, "out-Z", "in0");
+        secondInternal.addWire(new WireSegment(inB.x(), inB.y(), outZ.x(), outZ.y()));
+        ComponentDefinition secondDef = ComponentDefinition.fromCircuit(
+                "OtherPass", "Second pass-through", "Test", "Z", secondInternal);
+
+        Schematic schematic = new Schematic(GATES);
+        ComponentInstance first = schematic.addInstance(firstDef, "U_FIRST", 200, 200, Facing.EAST);
+        ComponentInstance second = schematic.addInstance(secondDef, "U_SECOND", 200, 340, Facing.EAST);
+        SchematicHistory history = new SchematicHistory();
+
+        history.begin(schematic);
+        assertTrue(schematic.remove(first.id()));
+        assertTrue(history.commit(schematic));
+
+        assertFalse(schematic.componentDefinitions().containsKey(firstDef.name()),
+                "orphaned component definition must be pruned when its last instance is removed");
+        assertTrue(schematic.componentDefinitions().containsKey(secondDef.name()));
+        String json = SchematicJson.toJson(schematic);
+        assertFalse(json.contains(firstDef.name()));
+        assertTrue(json.contains(secondDef.name()));
+        assertEquals(List.of(second), schematic.componentInstances());
+
+        assertTrue(history.undo(schematic));
+        assertTrue(schematic.componentDefinitions().containsKey(firstDef.name()));
+        assertEquals(2, schematic.componentInstances().size());
     }
 
     private static Fixture connectedFixture() {

@@ -17,8 +17,6 @@ import java.awt.Desktop;
 import java.awt.GridLayout;
 import java.io.File;
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -48,7 +46,7 @@ final class ComponentLibraryFileActions {
                 }
                 definitions.add(ComponentLibrary.readDefinition(
                         file.toPath(), GateLibrary.load().all()));
-            } catch (IOException | IllegalArgumentException exception) {
+            } catch (IOException | IllegalArgumentException | IllegalStateException exception) {
                 errors.add(file.getName() + ": " + message(exception));
             }
         }
@@ -63,7 +61,6 @@ final class ComponentLibraryFileActions {
         if (chooser.showOpenDialog(owner) != JFileChooser.APPROVE_OPTION) return;
         Path file = chooser.getSelectedFile().toPath();
         try {
-            String text = Files.readString(file, StandardCharsets.UTF_8);
             String filename = file.getFileName().toString().toLowerCase(Locale.ROOT);
             if (filename.endsWith(".lbcomp")) {
                 importDefinitions(owner, canvas,
@@ -74,8 +71,8 @@ final class ComponentLibraryFileActions {
             if (!filename.endsWith(".lbc")) {
                 throw new IOException("Choose a .lbcomp or .lbc file.");
             }
-            Schematic circuit = SchematicJson.fromJsonWithNotices(
-                    text, GateLibrary.load().all(), canvas.componentLibrary()).schematic();
+            Schematic circuit = SchematicJson.readFileWithNotices(
+                    file, GateLibrary.load().all(), canvas.componentLibrary()).schematic();
             List<ComponentDefinition> embedded = circuit.componentDefinitions().values().stream()
                     .sorted(java.util.Comparator.comparing(ComponentDefinition::name)).toList();
             if (embedded.isEmpty()) {
@@ -102,7 +99,7 @@ final class ComponentLibraryFileActions {
                 if (checks.get(i).isSelected()) selected.add(embedded.get(i));
             }
             importDefinitions(owner, canvas, selected, new ArrayList<>());
-        } catch (IOException | IllegalArgumentException exception) {
+        } catch (IOException | IllegalArgumentException | IllegalStateException exception) {
             showError(owner, "Load library file", exception);
         }
     }

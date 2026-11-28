@@ -111,4 +111,28 @@ class ExpressionParserTest {
                 () -> ExpressionEvaluator.evaluate(
                         ExpressionParser.parse("A & B"), Map.of("A", true)));
     }
+
+    @Test
+    void deeplyNestedOrExcessivelyLongExpressionsThrowParseExceptionInsteadOfStackOverflow() {
+        int deep = ExpressionParser.MAX_NESTING_DEPTH + 32;
+        String nestedParens = "(".repeat(deep) + "A" + ")".repeat(deep);
+        ParseException parenError = assertThrows(
+                ParseException.class, () -> ExpressionParser.parse(nestedParens));
+        assertTrue(parenError.detail().contains("nesting depth"));
+
+        String nestedNot = "!".repeat(deep) + "A";
+        ParseException notError = assertThrows(
+                ParseException.class, () -> ExpressionParser.parse(nestedNot));
+        assertTrue(notError.detail().contains("nesting depth"));
+
+        String nestedPostfix = "A" + "'".repeat(deep);
+        ParseException postfixError = assertThrows(
+                ParseException.class, () -> ExpressionParser.parse(nestedPostfix));
+        assertTrue(postfixError.detail().contains("nesting depth"));
+
+        String tooManyTokens = "A | ".repeat(ExpressionParser.MAX_TOKENS) + "A";
+        ParseException tokenError = assertThrows(
+                ParseException.class, () -> ExpressionParser.parse(tooManyTokens));
+        assertTrue(tokenError.detail().contains("token limit"));
+    }
 }

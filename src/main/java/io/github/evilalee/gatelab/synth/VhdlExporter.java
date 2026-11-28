@@ -143,13 +143,19 @@ public final class VhdlExporter {
         private final List<String> outputAliases = new ArrayList<>();
         private final List<String> constantAssignments = new ArrayList<>();
         private final List<String> instanceStatements = new ArrayList<>();
+        private final Map<String, String> childEntities;
+        private final Map<String, Map<String, String>> childPorts;
         private final boolean feedback;
 
         private Module(String entityName, Schematic schematic,
-                ComponentDefinition definition, Module rootContext) {
+                ComponentDefinition definition,
+                Map<String, String> childEntities,
+                Map<String, Map<String, String>> childPorts) {
             this.entityName = entityName;
             this.schematic = Objects.requireNonNull(schematic, "schematic");
             this.definition = definition;
+            this.childEntities = Objects.requireNonNull(childEntities, "childEntities");
+            this.childPorts = Objects.requireNonNull(childPorts, "childPorts");
             for (PlacedComponent component : schematic.components()) {
                 componentsById.put(component.id(), component);
             }
@@ -432,9 +438,6 @@ public final class VhdlExporter {
         }
     }
 
-    private static final Map<String, String> childEntities = new HashMap<>();
-    private static final Map<String, Map<String, String>> childPorts = new HashMap<>();
-
     public static Export export(Schematic schematic, String sourceFileName) {
         Objects.requireNonNull(schematic, "schematic");
         Exporter exporter = new Exporter(schematic, sourceFileName);
@@ -590,12 +593,9 @@ public final class VhdlExporter {
             for (ComponentDefinition definition : definitions) {
                 entitiesByHash.put(definition.hash(), entityNames.allocate(definition.name()));
             }
-            childEntities.clear();
-            childEntities.putAll(entitiesByHash);
-            childPorts.clear();
             for (ComponentDefinition definition : definitions) {
                 Schematic internal = definition.internalCircuit();
-                childPorts.put(definition.hash(), definitionPorts(
+                portNamesByHash.put(definition.hash(), definitionPorts(
                         internal, definition,
                         new IdentifierAllocator(entitiesByHash.get(definition.hash()), "structural"))
                         .stream().collect(java.util.stream.Collectors.toMap(
@@ -605,19 +605,15 @@ public final class VhdlExporter {
             for (ComponentDefinition definition : definitions) {
                 Schematic internal = definition.internalCircuit();
                 Module module = new Module(entitiesByHash.get(definition.hash()),
-                        internal, definition, null);
+                        internal, definition, entitiesByHash, portNamesByHash);
                 modules.add(module);
                 portNamesByHash.put(definition.hash(), module.definitionPortNames);
                 for (ComponentDefinition.Port port : definition.ports()) {
                     containsClockPort |= port.isClock();
                 }
             }
-            childEntities.clear();
-            childEntities.putAll(entitiesByHash);
-            childPorts.clear();
-            childPorts.putAll(portNamesByHash);
 
-            top = new Module(topEntity, root, null, null);
+            top = new Module(topEntity, root, null, entitiesByHash, portNamesByHash);
             modules.add(top);
         }
 

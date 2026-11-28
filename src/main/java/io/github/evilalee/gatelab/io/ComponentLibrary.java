@@ -18,6 +18,7 @@ import io.github.evilalee.gatelab.synth.GateOperator;
 import io.github.evilalee.gatelab.synth.Netlist;
 import io.github.evilalee.gatelab.synth.SequentialParts;
 import io.github.evilalee.gatelab.synth.layout.SchematicLayout;
+import io.github.evilalee.gatelab.util.AtomicFiles;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -161,7 +162,7 @@ public final class ComponentLibrary {
 
     public static ComponentDefinition readDefinition(Path file, Collection<GateDef> gates)
             throws IOException {
-        return ComponentFileJson.fromJson(Files.readString(file, StandardCharsets.UTF_8), gates);
+        return ComponentFileJson.readFile(file, gates);
     }
 
     public enum ImportChoice { REPLACE, KEEP_BOTH, SKIP }
@@ -493,21 +494,7 @@ public final class ComponentLibrary {
     }
 
     private static void writeAtomically(Path target, String content) throws IOException {
-        Path parent = target.toAbsolutePath().normalize().getParent();
-        Files.createDirectories(parent);
-        Path temporary = Files.createTempFile(parent, "." + target.getFileName(), ".tmp");
-        try {
-            Files.writeString(temporary, content, StandardCharsets.UTF_8,
-                    StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.WRITE);
-            try {
-                Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE,
-                        StandardCopyOption.REPLACE_EXISTING);
-            } catch (AtomicMoveNotSupportedException exception) {
-                Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING);
-            }
-        } finally {
-            Files.deleteIfExists(temporary);
-        }
+        AtomicFiles.writeString(target, content);
     }
 
     private static void moveDirectory(Path source, Path target) throws IOException {

@@ -11,6 +11,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -117,5 +118,113 @@ class MainMenuTest {
             }
         }
         assertTrue(found, "View must contain the Show gate names checkbox");
+    }
+
+    @Test
+    void fileMenuContainsExportVhdlAndWritesVhdlPlusTestbenchAtomically(
+            @org.junit.jupiter.api.io.TempDir java.nio.file.Path temp) throws Exception {
+        CanvasPanel canvas = new CanvasPanel();
+        JMenuBar menuBar = Main.createMenuBar(canvas);
+        JMenu file = menuBar.getMenu(0);
+        assertNotNull(file);
+        assertEquals("File", file.getText());
+        boolean foundExport = false;
+        for (Component item : file.getMenuComponents()) {
+            if (item instanceof JMenuItem menuItem
+                    && "Export VHDL...".equals(menuItem.getText())) {
+                foundExport = true;
+                break;
+            }
+        }
+        assertTrue(foundExport, "File menu must expose Export VHDL...");
+
+        var schematic = canvas.schematic();
+        var inA = schematic.add("input", 0, 0, io.github.evilalee.gatelab.model.Facing.EAST);
+        schematic.setLabel(inA.id(), "A");
+        var notGate = schematic.add("not", 120, 0, io.github.evilalee.gatelab.model.Facing.EAST);
+        var outY = schematic.add("output", 240, 0, io.github.evilalee.gatelab.model.Facing.EAST);
+        schematic.setLabel(outY.id(), "Y");
+        var pins = schematic.pinPositions();
+        var aPin = pins.stream().filter(p -> p.componentId().equals(inA.id())).findFirst().orElseThrow();
+        var notIn = pins.stream().filter(p -> p.componentId().equals(notGate.id()) && p.pinId().equals("in0")).findFirst().orElseThrow();
+        var notOut = pins.stream().filter(p -> p.componentId().equals(notGate.id()) && p.pinId().equals("out")).findFirst().orElseThrow();
+        var yPin = pins.stream().filter(p -> p.componentId().equals(outY.id())).findFirst().orElseThrow();
+        if (aPin.x() != notIn.x()) {
+            schematic.addWire(aPin.x(), aPin.y(), notIn.x(), aPin.y());
+        }
+        if (aPin.y() != notIn.y()) {
+            schematic.addWire(notIn.x(), aPin.y(), notIn.x(), notIn.y());
+        }
+        if (notOut.x() != yPin.x()) {
+            schematic.addWire(notOut.x(), notOut.y(), yPin.x(), notOut.y());
+        }
+        if (notOut.y() != yPin.y()) {
+            schematic.addWire(yPin.x(), notOut.y(), yPin.x(), yPin.y());
+        }
+
+        java.nio.file.Path vhdPath = temp.resolve("inverter.vhd");
+        var exported = Main.writeVhdlExport(schematic, "inverter.lbc", vhdPath, true);
+        assertTrue(exported.hasTestbench());
+        assertTrue(java.nio.file.Files.isRegularFile(vhdPath));
+        assertTrue(java.nio.file.Files.isRegularFile(Main.companionTestbenchPath(vhdPath)));
+        assertTrue(java.nio.file.Files.readString(vhdPath).contains("entity inverter is"));
+    }
+
+    @Test
+    void startupNoticeFormattingAndUncaughtExceptionHandlerBehaveCleanly() {
+        String formatted = Main.formatStartupLibraryNotices(List.of("First issue", "Second issue"));
+        assertFalse(formatted.contains("\\n"), "startup notices must not contain literal \\n");
+        assertTrue(formatted.contains(System.lineSeparator()));
+
+        Thread.UncaughtExceptionHandler previous = Thread.getDefaultUncaughtExceptionHandler();
+        try {
+            Main.installUncaughtExceptionHandler();
+            assertNotNull(Thread.getDefaultUncaughtExceptionHandler());
+            Main.handleUncaughtThrowable(
+                    Thread.currentThread(), new IllegalStateException("synthetic test failure"));
+        } finally {
+            Thread.setDefaultUncaughtExceptionHandler(previous);
+        }
+    }
+
+    @Test
+    void cancelledNewOrFailedOpenPreservesRunningClockWhileConfirmedReplaceStopsIt(
+            @org.junit.jupiter.api.io.TempDir java.nio.file.Path temp) throws Exception {
+        CanvasPanel canvas = new CanvasPanel();
+        Main.DocumentState document = new Main.DocumentState();
+        JMenu simulate = Main.createSimulateMenu(canvas, document);
+        JCheckBoxMenuItem ticksEnabled = null;
+        for (Component item : simulate.getMenuComponents()) {
+            if (item instanceof JCheckBoxMenuItem checkbox
+                    && "Ticks Enabled".equals(checkbox.getText())) {
+                ticksEnabled = checkbox;
+                break;
+            }
+        }
+        assertNotNull(ticksEnabled);
+        ticksEnabled.doClick();
+        assertTrue(document.isClockRunning());
+
+        // Cancelling New must keep clock running.
+        assertFalse(Main.createNew(null, canvas, document, () -> false));
+        assertTrue(document.isClockRunning());
+
+        // Corrupt .lbc open failure must keep clock running.
+        java.nio.file.Path badFile = temp.resolve("corrupt.lbc");
+        java.nio.file.Files.writeString(badFile, "{not valid json");
+        assertFalse(Main.openFileInto(null, canvas, document, badFile, () -> true));
+        assertTrue(document.isClockRunning());
+
+        //Cancelling Open confirmation must also keep clock running.
+        java.nio.file.Path validFile = temp.resolve("valid.lbc");
+        document.setFile(validFile);
+        assertTrue(Main.saveDocument(null, canvas, document));
+        assertFalse(Main.openFileInto(null, canvas, document, validFile, () -> false));
+        assertTrue(document.isClockRunning());
+
+        // Confirming Open stops clock cleanly.
+        assertTrue(Main.openFileInto(null, canvas, document, validFile, () -> true));
+        assertFalse(document.isClockRunning());
+        assertFalse(ticksEnabled.isSelected());
     }
 }

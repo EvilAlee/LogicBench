@@ -196,6 +196,7 @@ public final class ComponentExpressionCompiler {
         private final boolean allowRawFeedback;
         private final Map<String, Statement> assignments = new LinkedHashMap<>();
         private final Map<String, Integer> assignmentState = new HashMap<>();
+        private final Map<String, Integer> entrySequentialDepth = new HashMap<>();
         private final Map<String, String> assignmentSignals = new HashMap<>();
         private final Map<String, String> signalAliases = new HashMap<>();
         private final Map<String, InstanceAlias> aliases = new LinkedHashMap<>();
@@ -211,7 +212,7 @@ public final class ComponentExpressionCompiler {
         private int nextInstance = 1;
         private int nextOutput = 1;
         private boolean hasSequentialInstances;
-        private int activeComponentCallDepth;
+        private int activeSequentialCallDepth;
 
         private Builder(
                 List<GateDef> gateDefinitions,
@@ -251,14 +252,12 @@ public final class ComponentExpressionCompiler {
             }
 
             for (Statement output : outputAssignments) {
-                String signal = resolveAssignment(output.name());
-                if (signal == null) {
-                    throw multiOutputScalarError(output.name(), output.expression());
-                }
+                String signal = resolveScalarAssignment(output.name());
                 outputs.add(new OutputSink(
                         uniqueComponentId("exprOutput_" + safe(output.name())),
                         output.name(), signal));
             }
+            validateAllSignalsDriven();
 
             PerfLog.record("expression.compile", compileStarted);
             long layoutStarted = PerfLog.start();
@@ -340,7 +339,17 @@ public final class ComponentExpressionCompiler {
             }
         }
 
-        private String resolveAssignment(String name) {
+        private String resolveScalarAssignment(String name) {
+            String signal = resolveAssignment(name, true);
+            if (signal == null) {
+                Statement statement = assignments.get(name);
+                throw multiOutputScalarError(
+                        name, statement == null ? null : statement.expression());
+            }
+            return signal;
+        }
+
+        private String resolveAssignment(String name, boolean requireScalar) {
             Statement statement = assignments.get(name);
             if (statement == null) {
                 return inputSignal(name, false);
@@ -348,24 +357,27 @@ public final class ComponentExpressionCompiler {
             int state = assignmentState.getOrDefault(name, 0);
             if (state == 2) {
                 String value = assignmentSignals.get(name);
-                if (value == null) {
+                if (value == null && requireScalar) {
                     throw multiOutputScalarError(name, statement.expression());
                 }
                 return value;
             }
             if (state == 1) {
                 String reserved = assignmentSignals.get(name);
+                if (reserved == null && aliases.containsKey(name) && requireScalar) {
+                    throw multiOutputScalarError(name, statement.expression());
+                }
+                requireAllowedCycle(name);
                 if (reserved != null) {
                     return reserved;
                 }
-                if (allowRawFeedback || activeComponentCallDepth > 0) {
-                    return assignmentSignal(name);
-                }
-                throw new IllegalArgumentException(
-                        "raw feedback is disabled; cycle reaches expression " + name);
+                String allocated = assignmentSignal(name);
+                assignmentSignals.put(name, allocated);
+                return allocated;
             }
 
             assignmentState.put(name, 1);
+            entrySequentialDepth.put(name, activeSequentialCallDepth);
             Expression expression = statement.expression();
             String result;
             if (expression instanceof Expression.ComponentCall call) {
@@ -380,10 +392,42 @@ public final class ComponentExpressionCompiler {
                 }
             }
             assignmentState.put(name, 2);
-            if (result == null && statement.kind() == AssignmentKind.OUTPUT) {
+            if (result == null && (requireScalar || statement.kind() == AssignmentKind.OUTPUT)) {
                 throw multiOutputScalarError(name, expression);
             }
             return result;
+        }
+
+        private void requireAllowedCycle(String name) {
+            int entryDepth = entrySequentialDepth.getOrDefault(name, 0);
+            if (!allowRawFeedback && activeSequentialCallDepth <= entryDepth) {
+                throw new IllegalArgumentException(
+                        "raw feedback is disabled; cycle reaches expression " + name);
+            }
+        }
+
+        private void validateAllSignalsDriven() {
+            Set<String> drivenSignals = new HashSet<>();
+            for (Node node : nodes) {
+                drivenSignals.addAll(node.outputs.values());
+            }
+            for (Node node : nodes) {
+                for (int index = 0; index < node.inputs.size(); index++) {
+                    String canonical = canonicalSignal(node.inputs.get(index));
+                    node.inputs.set(index, canonical);
+                    if (!drivenSignals.contains(canonical)) {
+                        throw new IllegalArgumentException(
+                                "cyclic expression alias has no driver: " + canonical);
+                    }
+                }
+            }
+            for (OutputSink sink : outputs) {
+                String canonical = canonicalSignal(sink.signal());
+                if (!drivenSignals.contains(canonical)) {
+                    throw new IllegalArgumentException(
+                            "cyclic expression alias has no driver for output " + sink.name());
+                }
+            }
         }
 
         private String buildExpression(
@@ -405,7 +449,7 @@ public final class ComponentExpressionCompiler {
                 case Expression.Constant constant ->
                         constantSignal(constant.value());
                 case Expression.Variable variable ->
-                        resolveAssignment(variable.name());
+                        resolveScalarAssignment(variable.name());
                 case Expression.Unary unary -> {
                     String operand = buildExpression(unary.operand(), null, false);
                     yield addGate(GateType.NOT, List.of(operand), preferredOutput);
@@ -475,7 +519,10 @@ public final class ComponentExpressionCompiler {
                 assignmentSignals.put(assignmentName, scalarSignal);
             }
 
-            activeComponentCallDepth++;
+            boolean sequential = isSequentialDefinition(definition, new HashSet<>());
+            if (sequential) {
+                activeSequentialCallDepth++;
+            }
             try {
                 for (int index = 0; index < inputPorts.size(); index++) {
                     ComponentDefinition.Port port = inputPorts.get(index);
@@ -484,14 +531,37 @@ public final class ComponentExpressionCompiler {
                     node.inputs.add(canonicalSignal(signal));
                 }
             } finally {
-                activeComponentCallDepth--;
+                if (sequential) {
+                    activeSequentialCallDepth--;
+                }
             }
             addNode(node);
-            if (definition.category().toLowerCase(java.util.Locale.ROOT).contains("sequential")
-                    || inputPorts.stream().anyMatch(ComponentDefinition.Port::isClock)) {
+            if (sequential) {
                 hasSequentialInstances = true;
             }
             return scalarSignal;
+        }
+
+        private boolean isSequentialDefinition(
+                ComponentDefinition definition, Set<String> visited) {
+            if (!visited.add(definition.name())) {
+                return false;
+            }
+            if (definition.category().toLowerCase(java.util.Locale.ROOT).contains("sequential")
+                    || definition.inputPorts().stream().anyMatch(ComponentDefinition.Port::isClock)) {
+                return true;
+            }
+            Schematic internal = definition.internalCircuit();
+            for (var instance : internal.componentInstances()) {
+                ComponentDefinition child = definitions.get(instance.definitionName());
+                if (child == null) {
+                    child = internal.componentDefinitions().get(instance.definitionName());
+                }
+                if (child != null && isSequentialDefinition(child, visited)) {
+                    return true;
+                }
+            }
+            return false;
         }
 
         private String scalarOutputPort(ComponentDefinition definition) {
@@ -507,9 +577,11 @@ public final class ComponentExpressionCompiler {
             if (alias == null) {
                 Statement statement = assignments.get(instanceName);
                 if (statement != null && statement.expression() instanceof Expression.ComponentCall) {
-                    resolveAssignment(instanceName);
+                    resolveAssignment(instanceName, false);
                     alias = aliases.get(instanceName);
                 }
+            } else if (assignmentState.getOrDefault(instanceName, 0) == 1) {
+                requireAllowedCycle(instanceName);
             }
             if (alias == null) {
                 List<String> valid = aliases.keySet().stream().sorted().toList();

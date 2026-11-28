@@ -492,6 +492,32 @@ class TidyCircuitServiceTest {
         }
     }
 
+    @Test
+    void preservesUserGateLabelsAcrossCombinationalAndFeedbackTidy() {
+        Schematic combinational = simpleCircuit(Facing.WEST);
+        combinational.setLabel("gate-and", "CARRY_AND");
+        TidyCircuitService.TidyResult tidiedCombinational =
+                TidyCircuitService.tidy(combinational, DEFINITIONS);
+        assertEquals("CARRY_AND",
+                tidiedCombinational.schematic().components().stream()
+                        .filter(component -> component.typeId().equals("and"))
+                        .map(PlacedComponent::label)
+                        .findFirst()
+                        .orElseThrow());
+
+        Schematic feedback = feedbackCircuit();
+        feedback.setLabel("not-a", "INV_STAGE_1");
+        feedback.setLabel("not-b", "INV_STAGE_2");
+        TidyCircuitService.TidyResult tidiedFeedback =
+                TidyCircuitService.tidy(feedback, DEFINITIONS);
+        assertTrue(tidiedFeedback.feedbackCircuit());
+        Set<String> inverterLabels = tidiedFeedback.schematic().components().stream()
+                .filter(component -> component.typeId().equals("not"))
+                .map(PlacedComponent::label)
+                .collect(Collectors.toSet());
+        assertEquals(Set.of("INV_STAGE_1", "INV_STAGE_2"), inverterLabels);
+    }
+
     private static PlacedComponent componentByLabel(Schematic schematic, String label) {
         return schematic.components().stream()
                 .filter(component -> component.label().equals(label))

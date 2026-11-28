@@ -228,6 +228,32 @@ public final class Schematic {
         return java.util.Collections.unmodifiableMap(new LinkedHashMap<>(componentDefinitions));
     }
 
+    /**
+     * Returns the names of embedded definitions actively referenced by top-level or nested
+     * {@link ComponentInstance}s in this schematic.
+     */
+    public Set<String> referencedComponentDefinitionNames() {
+        Set<String> referenced = new LinkedHashSet<>();
+        java.util.ArrayDeque<Schematic> queue = new java.util.ArrayDeque<>();
+        queue.add(this);
+        while (!queue.isEmpty()) {
+            Schematic scope = queue.removeFirst();
+            for (ComponentInstance instance : scope.componentInstances) {
+                if (referenced.add(instance.definitionName())) {
+                    ComponentDefinition definition = scope.componentDefinitions.get(
+                            instance.definitionName());
+                    if (definition == null) {
+                        definition = this.componentDefinitions.get(instance.definitionName());
+                    }
+                    if (definition != null) {
+                        queue.addLast(definition.internalCircuit());
+                    }
+                }
+            }
+        }
+        return Set.copyOf(referenced);
+    }
+
     public ComponentDefinition componentDefinitionFor(ComponentInstance instance) {
         Objects.requireNonNull(instance, "instance");
         ComponentDefinition definition = componentDefinitions.get(instance.definitionName());
@@ -318,6 +344,7 @@ public final class Schematic {
             if (instance.id().equals(id)) {
                 removeWiresAttachedToInstance(id);
                 componentInstances.remove(index);
+                componentDefinitions.keySet().retainAll(referencedComponentDefinitionNames());
                 notifyChanged();
                 return true;
             }
@@ -1399,12 +1426,227 @@ public final class Schematic {
     }
 
     private void removeWiresAttachedToInstance(String instanceId) {
-        Set<WireSegment> attached = Connectivity.analyze(pinPositions(), wires).nets().stream()
+        List<Connectivity.Net> touchedNets = Connectivity.analyze(pinPositions(), wires).nets()
+                .stream()
                 .filter(net -> net.pins().stream()
                         .anyMatch(pin -> pin.componentId().equals(instanceId)))
-                .flatMap(net -> net.segments().stream())
-                .collect(java.util.stream.Collectors.toCollection(LinkedHashSet::new));
-        wires.removeAll(attached);
+                .toList();
+        if (touchedNets.isEmpty()) {
+            return;
+        }
+        Set<WireSegment> touchedOriginals = new LinkedHashSet<>();
+        Set<WireSegment> finalKept = new LinkedHashSet<>();
+        Map<WireSegment, WireSegment> replacements = new LinkedHashMap<>();
+        for (Connectivity.Net net : touchedNets) {
+            List<WireSegment> original = wires.stream()
+                    .filter(net.segments()::contains)
+                    .toList();
+            if (original.isEmpty()) {
+                continue;
+            }
+            touchedOriginals.addAll(original);
+            List<Connectivity.PinPosition> remainingPins = net.pins().stream()
+                    .filter(pin -> !pin.componentId().equals(instanceId))
+                    .toList();
+            Set<Connectivity.Point> remainingPinPoints = distinctPinPoints(remainingPins);
+            if (remainingPinPoints.size() < 2) {
+                continue;
+            }
+            Connectivity.Result baseline = Connectivity.analyze(remainingPins, original);
+            Set<Set<Connectivity.PinPosition>> expectedPinGroups = new LinkedHashSet<>();
+            List<WireSegment> kept = new ArrayList<>(original);
+            for (Connectivity.Net subNet : baseline.nets()) {
+                if (distinctPinPoints(subNet.pins()).size() < 2) {
+                    kept.removeAll(subNet.segments());
+                } else {
+                    expectedPinGroups.add(subNet.pins());
+                }
+            }
+            if (expectedPinGroups.isEmpty()) {
+                continue;
+            }
+            boolean changed = true;
+            while (changed) {
+                changed = false;
+                for (int i = 0; i < kept.size(); i++) {
+                    WireSegment seg = kept.get(i);
+                    Set<Connectivity.Point> anchors = electricalAnchorsOn(
+                            seg, kept, remainingPinPoints);
+                    if (anchors.size() < 2) {
+                        List<WireSegment> candidate = new ArrayList<>(kept.size() - 1);
+                        for (int j = 0; j < kept.size(); j++) {
+                            if (j != i) {
+                                candidate.add(kept.get(j));
+                            }
+                        }
+                        if (preservesPinGroups(remainingPins, candidate, expectedPinGroups)) {
+                            kept = candidate;
+                            changed = true;
+                            break;
+                        }
+                        continue;
+                    }
+                    WireSegment trimmed = trimToAnchorSpan(seg, anchors);
+                    if (!trimmed.equals(seg)) {
+                        List<WireSegment> candidate = new ArrayList<>(kept.size());
+                        for (int j = 0; j < kept.size(); j++) {
+                            if (j == i) {
+                                if (!kept.contains(trimmed)) {
+                                    candidate.add(trimmed);
+                                }
+                            } else {
+                                candidate.add(kept.get(j));
+                            }
+                        }
+                        if (preservesPinGroups(remainingPins, candidate, expectedPinGroups)) {
+                            replacements.put(seg, trimmed);
+                            kept = candidate;
+                            changed = true;
+                            break;
+                        }
+                    }
+                }
+            }
+            finalKept.addAll(kept);
+        }
+        if (touchedOriginals.isEmpty()) {
+            return;
+        }
+        List<WireSegment> updated = new ArrayList<>(wires.size());
+        Set<WireSegment> seen = new LinkedHashSet<>();
+        for (WireSegment wire : wires) {
+            if (!touchedOriginals.contains(wire)) {
+                if (seen.add(wire)) {
+                    updated.add(wire);
+                }
+                continue;
+            }
+            if (finalKept.contains(wire)) {
+                if (seen.add(wire)) {
+                    updated.add(wire);
+                }
+                continue;
+            }
+            WireSegment replacement = resolveFinalReplacement(wire, replacements);
+            if (replacement != null && finalKept.contains(replacement) && seen.add(replacement)) {
+                updated.add(replacement);
+            }
+        }
+        for (WireSegment surviving : finalKept) {
+            if (seen.add(surviving)) {
+                updated.add(surviving);
+            }
+        }
+        wires.clear();
+        wires.addAll(updated);
+    }
+
+    private static WireSegment resolveFinalReplacement(
+            WireSegment source, Map<WireSegment, WireSegment> replacements) {
+        WireSegment current = replacements.get(source);
+        if (current == null) {
+            return null;
+        }
+        int guard = 0;
+        while (replacements.containsKey(current)
+                && !replacements.get(current).equals(current)
+                && guard++ < 16) {
+            current = replacements.get(current);
+        }
+        return current;
+    }
+
+    private static Set<Connectivity.Point> distinctPinPoints(
+            Collection<Connectivity.PinPosition> pins) {
+        Set<Connectivity.Point> points = new LinkedHashSet<>();
+        for (Connectivity.PinPosition pin : pins) {
+            points.add(new Connectivity.Point(pin.x(), pin.y()));
+        }
+        return points;
+    }
+
+    private static Set<Connectivity.Point> electricalAnchorsOn(
+            WireSegment segment,
+            List<WireSegment> allSegments,
+            Set<Connectivity.Point> remainingPinPoints) {
+        Set<Connectivity.Point> anchors = new LinkedHashSet<>();
+        for (Connectivity.Point pinPoint : remainingPinPoints) {
+            if (segmentContainsPoint(segment, pinPoint.x(), pinPoint.y())) {
+                anchors.add(pinPoint);
+            }
+        }
+        Connectivity.Point start = new Connectivity.Point(segment.x1(), segment.y1());
+        Connectivity.Point end = new Connectivity.Point(segment.x2(), segment.y2());
+        for (WireSegment other : allSegments) {
+            if (other.equals(segment)) {
+                continue;
+            }
+            if (segmentContainsPoint(segment, other.x1(), other.y1())) {
+                anchors.add(new Connectivity.Point(other.x1(), other.y1()));
+            }
+            if (segmentContainsPoint(segment, other.x2(), other.y2())) {
+                anchors.add(new Connectivity.Point(other.x2(), other.y2()));
+            }
+            if (segmentContainsPoint(other, start.x(), start.y())) {
+                anchors.add(start);
+            }
+            if (segmentContainsPoint(other, end.x(), end.y())) {
+                anchors.add(end);
+            }
+        }
+        return anchors;
+    }
+
+    private static WireSegment trimToAnchorSpan(
+            WireSegment segment, Set<Connectivity.Point> anchors) {
+        if (segment.isHorizontal()) {
+            int minX = Integer.MAX_VALUE;
+            int maxX = Integer.MIN_VALUE;
+            for (Connectivity.Point point : anchors) {
+                minX = Math.min(minX, point.x());
+                maxX = Math.max(maxX, point.x());
+            }
+            if (minX < maxX && (minX > segment.x1() || maxX < segment.x2())) {
+                return new WireSegment(minX, segment.y1(), maxX, segment.y2());
+            }
+            return segment;
+        }
+        int minY = Integer.MAX_VALUE;
+        int maxY = Integer.MIN_VALUE;
+        for (Connectivity.Point point : anchors) {
+            minY = Math.min(minY, point.y());
+            maxY = Math.max(maxY, point.y());
+        }
+        if (minY < maxY && (minY > segment.y1() || maxY < segment.y2())) {
+            return new WireSegment(segment.x1(), minY, segment.x2(), maxY);
+        }
+        return segment;
+    }
+
+    private static boolean preservesPinGroups(
+            List<Connectivity.PinPosition> remainingPins,
+            List<WireSegment> candidateSegments,
+            Set<Set<Connectivity.PinPosition>> expectedPinGroups) {
+        Connectivity.Result result = Connectivity.analyze(remainingPins, candidateSegments);
+        Set<Set<Connectivity.PinPosition>> actualGroups = new LinkedHashSet<>();
+        for (Connectivity.Net net : result.nets()) {
+            if (net.pins().isEmpty()) {
+                return false;
+            }
+            if (distinctPinPoints(net.pins()).size() >= 2) {
+                actualGroups.add(net.pins());
+            } else if (!net.segments().isEmpty()) {
+                return false;
+            }
+        }
+        return actualGroups.equals(expectedPinGroups);
+    }
+
+    private static boolean segmentContainsPoint(WireSegment segment, int x, int y) {
+        if (segment.isHorizontal()) {
+            return y == segment.y1() && x >= segment.x1() && x <= segment.x2();
+        }
+        return x == segment.x1() && y >= segment.y1() && y <= segment.y2();
     }
 
     private void notifyChanged() {

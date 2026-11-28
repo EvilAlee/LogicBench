@@ -1610,8 +1610,11 @@ public final class SchematicLayout {
                 gateNodes, outputIds);
 
         if (feedback == null) {
+            Map<String, String> gateIds = new LinkedHashMap<>();
+            gateNodes.forEach((signal, node) -> gateIds.put(signal, node.componentId));
             return new LayoutResult(
-                    schematic, inputIds, outputIds, constantIds, dummyCount);
+                    schematic, inputIds, outputIds, constantIds, dummyCount,
+                    clockIds, gateIds);
         }
 
         Set<WireSegment> feedbackPlaceholderWires = new LinkedHashSet<>();

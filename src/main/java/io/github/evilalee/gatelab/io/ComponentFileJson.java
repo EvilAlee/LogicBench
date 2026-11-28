@@ -10,6 +10,10 @@ import io.github.evilalee.gatelab.model.ComponentDefinition;
 import io.github.evilalee.gatelab.model.GateDef;
 import io.github.evilalee.gatelab.model.Schematic;
 
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
@@ -18,6 +22,8 @@ import java.util.Objects;
 /** Versioned portable .lbcomp file codec. */
 public final class ComponentFileJson {
     public static final int CURRENT_FORMAT_VERSION = 1;
+    public static final int MAX_FILE_BYTES = 8 * 1024 * 1024;
+    public static final int MAX_PORTS = 256;
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
 
     private ComponentFileJson() { }
@@ -53,10 +59,27 @@ public final class ComponentFileJson {
         return GSON.toJson(root);
     }
 
+    public static ComponentDefinition readFile(
+            Path file, Collection<GateDef> gateDefinitions) throws IOException {
+        Objects.requireNonNull(file, "file");
+        long size = Files.size(file);
+        if (size > MAX_FILE_BYTES) {
+            throw new IllegalArgumentException(
+                    ".lbcomp file exceeds maximum supported size ("
+                            + MAX_FILE_BYTES + " bytes): " + size + " bytes");
+        }
+        return fromJson(Files.readString(file, StandardCharsets.UTF_8), gateDefinitions);
+    }
+
     public static ComponentDefinition fromJson(
             String json, Collection<GateDef> gateDefinitions) {
         Objects.requireNonNull(json, "json");
         Objects.requireNonNull(gateDefinitions, "gateDefinitions");
+        if (json.length() > MAX_FILE_BYTES) {
+            throw new IllegalArgumentException(
+                    ".lbcomp JSON exceeds maximum supported length ("
+                            + MAX_FILE_BYTES + " characters)");
+        }
         JsonElement parsed;
         try {
             parsed = JsonParser.parseString(json);
@@ -88,6 +111,11 @@ public final class ComponentFileJson {
         }
         List<ComponentDefinition.Port> ports = new ArrayList<>();
         JsonArray array = portElement.getAsJsonArray();
+        if (array.size() > MAX_PORTS) {
+            throw new IllegalArgumentException(
+                    ".lbcomp ports exceeds maximum supported count ("
+                            + MAX_PORTS + "): " + array.size());
+        }
         for (int i = 0; i < array.size(); i++) {
             JsonElement itemElement = array.get(i);
             String context = ".lbcomp ports[" + i + "]";

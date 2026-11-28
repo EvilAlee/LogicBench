@@ -163,6 +163,47 @@ class VhdlExporterTest {
         assertNull(VhdlExporter.export(schematic, "dff.lbc").testbench());
     }
 
+    @Test
+    void concurrentHierarchicalExportsDoNotShareStaticEntityOrPortMaps() throws Exception {
+        ComponentDefinition firstChild = andDefinition();
+        Schematic firstRoot = instanceParent(firstChild, "FirstInst");
+
+        Schematic reservedBody = new Schematic(DEFINITIONS);
+        addPort(reservedBody, "in", "input", 0, 0);
+        addPort(reservedBody, "bus", "input", 0, 100);
+        PlacedComponent orGate = addGate(reservedBody, "or", 200, 50);
+        addPort(reservedBody, "out", "output", 400, 50);
+        connect(reservedBody, "in", "out", orGate.id(), "in0");
+        connect(reservedBody, "bus", "out", orGate.id(), "in1");
+        connect(reservedBody, orGate.id(), "out", "out", "in0");
+        ComponentDefinition reservedChild = ComponentDefinition.fromCircuit(
+                "entity", "Reserved port/entity names", "Test", null, reservedBody);
+        Schematic secondRoot = instanceParent(reservedChild, "SecondInst");
+
+        String expectedFirst = VhdlExporter.export(firstRoot, "first.lbc").text();
+        String expectedSecond = VhdlExporter.export(secondRoot, "second.lbc").text();
+
+        try (var pool = java.util.concurrent.Executors.newFixedThreadPool(8)) {
+            List<java.util.concurrent.Callable<Void>> tasks = new java.util.ArrayList<>();
+            for (int iteration = 0; iteration < 64; iteration++) {
+                boolean useFirst = (iteration % 2) == 0;
+                tasks.add(() -> {
+                    if (useFirst) {
+                        assertEquals(expectedFirst,
+                                VhdlExporter.export(firstRoot, "first.lbc").text());
+                    } else {
+                        assertEquals(expectedSecond,
+                                VhdlExporter.export(secondRoot, "second.lbc").text());
+                    }
+                    return null;
+                });
+            }
+            for (var future : pool.invokeAll(tasks)) {
+                future.get();
+            }
+        }
+    }
+
     private static ComponentLibrary componentLibrary(Path temp) throws IOException {
         return ComponentLibrary.load(DEFINITIONS, temp.resolve("components"));
     }

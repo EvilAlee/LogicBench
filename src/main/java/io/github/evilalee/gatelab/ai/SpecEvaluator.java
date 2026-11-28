@@ -19,6 +19,10 @@ import java.util.regex.Pattern;
  * independent oracle. This class has no Swing or engine dependencies.
  */
 public final class SpecEvaluator {
+    public static final int MAX_NESTING_DEPTH = 128;
+    public static final int MAX_EXPRESSION_LENGTH = 4_096;
+    public static final int MAX_OPERATORS = 512;
+
     private static final Pattern NAME = Pattern.compile("[A-Za-z][A-Za-z0-9_]*");
 
     public record Bus(String name, List<String> pins) {
@@ -335,9 +339,15 @@ public final class SpecEvaluator {
         private final String text;
         private final Map<String, Integer> variablePositions = new LinkedHashMap<>();
         private int position;
+        private int depth;
+        private int operators;
 
         private Parser(String text) {
             this.text = Objects.requireNonNull(text, "text");
+            if (text.length() > MAX_EXPRESSION_LENGTH) {
+                throw new SpecException(MAX_EXPRESSION_LENGTH,
+                        "spec expression exceeds maximum length (" + MAX_EXPRESSION_LENGTH + ")");
+            }
         }
 
         private Map<String, Integer> variablePositions() {
@@ -353,14 +363,35 @@ public final class SpecEvaluator {
             return expression;
         }
 
+        private void enterNested(int at) {
+            if (++depth > MAX_NESTING_DEPTH) {
+                throw new SpecException(at,
+                        "spec expression nesting depth exceeds " + MAX_NESTING_DEPTH);
+            }
+        }
+
+        private void countOperator(int at) {
+            if (++operators > MAX_OPERATORS) {
+                throw new SpecException(at,
+                        "spec expression operator count exceeds " + MAX_OPERATORS);
+            }
+        }
+
         private Expr conditional() {
             Expr condition = bitOr();
             if (take("?")) {
-                Expr whenTrue = conditional();
-                require(":");
-                Expr whenFalse = conditional();
-                return values -> condition.evaluate(values) != 0
-                        ? whenTrue.evaluate(values) : whenFalse.evaluate(values);
+                int qPos = position - 1;
+                countOperator(qPos);
+                enterNested(qPos);
+                try {
+                    Expr whenTrue = conditional();
+                    require(":");
+                    Expr whenFalse = conditional();
+                    return values -> condition.evaluate(values) != 0
+                            ? whenTrue.evaluate(values) : whenFalse.evaluate(values);
+                } finally {
+                    depth--;
+                }
             }
             return condition;
         }
@@ -368,6 +399,7 @@ public final class SpecEvaluator {
         private Expr bitOr() {
             Expr left = bitXor();
             while (takeSingle("|")) {
+                countOperator(position - 1);
                 Expr right = bitXor();
                 Expr previous = left;
                 left = values -> previous.evaluate(values) | right.evaluate(values);
@@ -378,6 +410,7 @@ public final class SpecEvaluator {
         private Expr bitXor() {
             Expr left = bitAnd();
             while (take("^")) {
+                countOperator(position - 1);
                 Expr right = bitAnd();
                 Expr previous = left;
                 left = values -> previous.evaluate(values) ^ right.evaluate(values);
@@ -388,6 +421,7 @@ public final class SpecEvaluator {
         private Expr bitAnd() {
             Expr left = equality();
             while (takeSingle("&")) {
+                countOperator(position - 1);
                 Expr right = equality();
                 Expr previous = left;
                 left = values -> previous.evaluate(values) & right.evaluate(values);
@@ -399,10 +433,12 @@ public final class SpecEvaluator {
             Expr left = relational();
             while (true) {
                 if (take("==")) {
+                    countOperator(position - 2);
                     Expr right = relational();
                     Expr previous = left;
                     left = values -> previous.evaluate(values) == right.evaluate(values) ? 1L : 0L;
                 } else if (take("!=")) {
+                    countOperator(position - 2);
                     Expr right = relational();
                     Expr previous = left;
                     left = values -> previous.evaluate(values) != right.evaluate(values) ? 1L : 0L;
@@ -417,6 +453,7 @@ public final class SpecEvaluator {
             while (true) {
                 String operator = takeAny("<=", ">=", "<", ">");
                 if (operator == null) return left;
+                countOperator(position - operator.length());
                 Expr right = shift();
                 Expr previous = left;
                 left = switch (operator) {
@@ -434,6 +471,7 @@ public final class SpecEvaluator {
             while (true) {
                 String operator = takeAny("<<", ">>");
                 if (operator == null) return left;
+                countOperator(position - operator.length());
                 Expr right = additive();
                 Expr previous = left;
                 left = operator.equals("<<")
@@ -447,6 +485,7 @@ public final class SpecEvaluator {
             while (true) {
                 String operator = takeAny("+", "-");
                 if (operator == null) return left;
+                countOperator(position - operator.length());
                 Expr right = multiplicative();
                 Expr previous = left;
                 left = operator.equals("+")
@@ -461,6 +500,7 @@ public final class SpecEvaluator {
                 String operator = takeAny("*", "/", "%");
                 if (operator == null) return left;
                 int operatorPosition = position - operator.length();
+                countOperator(operatorPosition);
                 Expr right = unary();
                 Expr previous = left;
                 left = switch (operator) {
@@ -482,23 +522,52 @@ public final class SpecEvaluator {
 
         private Expr unary() {
             if (take("!")) {
-                Expr value = unary();
-                return values -> value.evaluate(values) == 0 ? 1L : 0L;
+                int opPos = position - 1;
+                countOperator(opPos);
+                enterNested(opPos);
+                try {
+                    Expr value = unary();
+                    return values -> value.evaluate(values) == 0 ? 1L : 0L;
+                } finally {
+                    depth--;
+                }
             }
             if (take("-")) {
-                Expr value = unary();
-                return values -> -value.evaluate(values);
+                int opPos = position - 1;
+                countOperator(opPos);
+                enterNested(opPos);
+                try {
+                    Expr value = unary();
+                    return values -> -value.evaluate(values);
+                } finally {
+                    depth--;
+                }
             }
-            if (take("+")) return unary();
+            if (take("+")) {
+                int opPos = position - 1;
+                countOperator(opPos);
+                enterNested(opPos);
+                try {
+                    return unary();
+                } finally {
+                    depth--;
+                }
+            }
             return primary();
         }
 
         private Expr primary() {
             skipSpace();
             if (take("(")) {
-                Expr nested = conditional();
-                require(")");
-                return nested;
+                int openPos = position - 1;
+                enterNested(openPos);
+                try {
+                    Expr nested = conditional();
+                    require(")");
+                    return nested;
+                } finally {
+                    depth--;
+                }
             }
             if (position < text.length() && Character.isDigit(text.charAt(position))) {
                 int start = position;
@@ -521,9 +590,16 @@ public final class SpecEvaluator {
                 String name = text.substring(start, position);
                 if (name.equals("popcount")) {
                     require("(");
-                    Expr argument = conditional();
-                    require(")");
-                    return values -> Long.bitCount(argument.evaluate(values));
+                    int openPos = position - 1;
+                    countOperator(start);
+                    enterNested(openPos);
+                    try {
+                        Expr argument = conditional();
+                        require(")");
+                        return values -> Long.bitCount(argument.evaluate(values));
+                    } finally {
+                        depth--;
+                    }
                 }
                 variablePositions.putIfAbsent(name, start);
                 return values -> {
