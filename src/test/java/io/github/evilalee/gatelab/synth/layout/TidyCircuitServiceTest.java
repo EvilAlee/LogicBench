@@ -505,17 +505,17 @@ class TidyCircuitServiceTest {
                         .findFirst()
                         .orElseThrow());
 
-        Schematic feedback = feedbackCircuit();
-        feedback.setLabel("not-a", "INV_STAGE_1");
-        feedback.setLabel("not-b", "INV_STAGE_2");
+        Schematic feedback = norSrLatch();
+        feedback.setLabel("gate-q", "LATCH_Q");
+        feedback.setLabel("gate-qbar", "LATCH_QBAR");
         TidyCircuitService.TidyResult tidiedFeedback =
                 TidyCircuitService.tidy(feedback, DEFINITIONS);
         assertTrue(tidiedFeedback.feedbackCircuit());
-        Set<String> inverterLabels = tidiedFeedback.schematic().components().stream()
-                .filter(component -> component.typeId().equals("not"))
+        Set<String> latchGateLabels = tidiedFeedback.schematic().components().stream()
+                .filter(component -> component.typeId().equals("nor"))
                 .map(PlacedComponent::label)
                 .collect(Collectors.toSet());
-        assertEquals(Set.of("INV_STAGE_1", "INV_STAGE_2"), inverterLabels);
+        assertEquals(Set.of("LATCH_Q", "LATCH_QBAR"), latchGateLabels);
     }
 
     private static PlacedComponent componentByLabel(Schematic schematic, String label) {
