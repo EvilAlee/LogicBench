@@ -573,6 +573,61 @@ class Ti74xxTierAChipTest {
     }
 
     @Test
+    void sn74283AllTiLowBitRowsAndAll512InputsMatchTheFourBitAdderReference()
+            throws IOException {
+        ComponentDefinition definition = library().get("74283");
+        Schematic schematic = new Schematic(GATES);
+        ComponentInstance chip = schematic.addInstance(definition, 300, 200, Facing.EAST);
+        Map<String, ComponentInstance.PinGeometry> pins = pins(chip, definition);
+        Map<String, String> inputIds = new HashMap<>();
+        Map<String, String> outputIds = new HashMap<>();
+        for (ComponentDefinition.Port port : definition.ports()) {
+            ComponentInstance.PinGeometry pin = pins.get(port.name());
+            if (port.direction() == ComponentDefinition.Direction.IN) {
+                addInputAt(schematic, port.name(), pin, false);
+                inputIds.put(port.name(), port.name());
+            } else {
+                addOutputAt(schematic, "probe" + port.name(), pin);
+                outputIds.put(port.name(), "probe" + port.name());
+            }
+        }
+        SchematicCompiler.CompiledCircuit compiled = SchematicCompiler.compileCircuit(schematic);
+        Simulator simulator = new Simulator(compiled.circuit());
+        Map<String, InputPinAccess> inputs = new HashMap<>();
+        for (String name : List.of("A1", "B1", "A2", "B2", "A3", "B3",
+                "A4", "B4", "C0", "VCC", "GND")) {
+            inputs.put(name, new InputPinAccess(compiled.inputs().get(inputIds.get(name))));
+        }
+        simulator.setInputValue(inputs.get("VCC").pin(), Value.ONE);
+        simulator.setInputValue(inputs.get("GND").pin(), Value.ZERO);
+
+        for (int vector = 0; vector < 512; vector++) {
+            int a = vector & 0xF;
+            int b = (vector >>> 4) & 0xF;
+            int carryIn = (vector >>> 8) & 1;
+            for (int bitIndex = 0; bitIndex < 4; bitIndex++) {
+                simulator.setInputValue(inputs.get("A" + (bitIndex + 1)).pin(), bit(a, bitIndex));
+                simulator.setInputValue(inputs.get("B" + (bitIndex + 1)).pin(), bit(b, bitIndex));
+            }
+            simulator.setInputValue(inputs.get("C0").pin(),
+                    carryIn == 1 ? Value.ONE : Value.ZERO);
+            simulator.settle();
+
+            int sum = a + b + carryIn;
+            for (int bitIndex = 0; bitIndex < 4; bitIndex++) {
+                String name = "Σ" + (bitIndex + 1);
+                Value expected = ((sum >>> bitIndex) & 1) == 1 ? Value.ONE : Value.ZERO;
+                assertEquals(expected,
+                        simulator.getProbeValue(compiled.outputs().get(outputIds.get(name))),
+                        "A=" + a + ", B=" + b + ", C0=" + carryIn + ", " + name);
+            }
+            assertEquals((sum >>> 4) == 1 ? Value.ONE : Value.ZERO,
+                    simulator.getProbeValue(compiled.outputs().get(outputIds.get("C4"))),
+                    "A=" + a + ", B=" + b + ", C0=" + carryIn + ", C4");
+        }
+    }
+
+    @Test
     void sn74151PackageAndPinAssignmentsMatchTheTiDip16NTable() throws IOException {
         ComponentDefinition definition = library().get("74151");
         assertEquals("DIP16", definition.packageType());

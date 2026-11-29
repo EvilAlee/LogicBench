@@ -807,6 +807,28 @@ public final class ComponentLibrary {
                 "BCD-to-seven-segment decoder with active-high outputs. " + biRboNote,
                 sevenSegmentPorts, sevenSegmentExpressions(sevenSegmentRows, false)));
 
+        List<ChipPortSpec> adder283 = List.of(
+                out("Σ2", 1), in("B2", 2), in("A2", 3), out("Σ1", 4),
+                in("A1", 5), in("B1", 6), in("C0", 7), in("GND", 8),
+                out("C4", 9), out("Σ4", 10), in("B4", 11), in("A4", 12),
+                out("Σ3", 13), in("A3", 14), in("B3", 15), in("VCC", 16));
+        String propagate1 = "(A1 ^ B1)";
+        String carry1 = "((A1 & B1) | (C0 & " + propagate1 + "))";
+        String sum2 = "(A2 ^ B2 ^ " + carry1 + ")";
+        String carry2 = "((A2 & B2) | (" + carry1 + " & (A2 ^ B2)))";
+        String sum3 = "(A3 ^ B3 ^ " + carry2 + ")";
+        String carry3 = "((A3 & B3) | (" + carry2 + " & (A3 ^ B3)))";
+        String sum4 = "(A4 ^ B4 ^ " + carry3 + ")";
+        String carry4 = "((A4 & B4) | (" + carry3 + " & (A4 ^ B4)))";
+        chips.add(expressionChip(gateDefinitions, "74283",
+                "4-bit binary full adder with carry input C0 and carry output C4",
+                adder283, List.of(
+                        new ChipOutputExpression("Σ1", "(A1 ^ B1 ^ C0)"),
+                        new ChipOutputExpression("Σ2", sum2),
+                        new ChipOutputExpression("Σ3", sum3),
+                        new ChipOutputExpression("Σ4", sum4),
+                        new ChipOutputExpression("C4", carry4))));
+
         List<ChipPortSpec> mux151 = List.of(
                 in("D3", 1), in("D2", 2), in("D1", 3), in("D0", 4),
                 out("Y", 5), out("W", 6), in("G", 7), in("GND", 8),

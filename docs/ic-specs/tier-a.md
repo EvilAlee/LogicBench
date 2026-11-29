@@ -392,7 +392,7 @@ H=HIGH, L=LOW, X=irrelevant. When strobe G is HIGH, outputs are forced LOW. When
 
 Neither URL returned an accessible TI part datasheet during this audit. A TI 1984 TTL Data Book (SDYD001, Volume 1) mentions the 83A/LS83A in product information, but that is not the per-part manufacturer datasheet required by the task and does not replace the inaccessible pin/function table. The SN74LS283 datasheet says it is functionally identical to the 83A/LS83A but the terminal arrangement changed; this is specifically not sufficient to infer the 7483 pin map. **No implementation.** Keep listed under NEEDS PIN TABLE until the exact TI 7483/83A pin/function datasheet can be opened.
 
-## 74283 — audited; implementation pending
+## 74283 — audited; implemented
 
 **TI source:** [SN74LS283 / SN74283](https://www.ti.com/lit/gpn/SN74LS283), datasheet SDLS095A (October 1976, revised March 1988), page 1 package pin configuration, description, and function table.
 
@@ -445,3 +445,5 @@ The 74283 pin order above is the 74283-specific mapping. TI page 1 explicitly sa
 TI page-1 note states that A1, B1, A2, B2, C0 determine Σ1, Σ2 and internal carry C2; C2 with A3, B3, A4, B4 then determine Σ3, Σ4 and C4. The regression will exercise all 16 listed rows for both C0 cases, then exhaustively compare the flattened 4-bit device against the integer-addition reference over all 512 input combinations.
 
 **Second-source cross-check:** Philips/NXP [74HC283](https://media.digikey.com/pdf/Data%20Sheets/NXP%20PDFs/74HC283.pdf), Rev.03 (11 November 2004), pin configuration page 4 and function table page 5, confirms corresponding physical pin numbers with synonymous names (S2/S1/S4/S3 for TI Σ2/Σ1/Σ4/Σ3; CIN/COUT for C0/C4), the carry-in/sum/carry-out equation, and active-HIGH/active-LOW examples. It lists the N/DIP16 variant. **Not single-source.**
+
+**Implementation:** the five output expressions are the four full-adder sum bits and carry C4, built from propagate/carry equations starting at C0. The input/output port names preserve TI's Greek Σ labels and pin numbers. The simulation regression exercises all 16 TI low-bit A1/B1/A2/B2 combinations with both C0 values (as part of the exhaustive sweep) and compares all 512 combinations of A[4:1], B[4:1], and C0 with the integer-addition reference.
