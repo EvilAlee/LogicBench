@@ -499,7 +499,6 @@ class Ti74xxTierAChipTest {
             for (String name : List.of("A", "B", "C", "D", "LT", "BI/RBO", "RBI", "VCC", "GND")) {
                 inputs.put(name, new InputPinAccess(compiled.inputs().get(inputIds.get(name))));
             }
-            simulatorPower(compiled, null);
             Simulator simulator = new Simulator(compiled.circuit());
             simulator.setInputValue(inputs.get("VCC").pin(), Value.ONE);
             simulator.setInputValue(inputs.get("GND").pin(), Value.ZERO);
@@ -539,6 +538,7 @@ class Ti74xxTierAChipTest {
 
             // Lamp test lights every segment when BI/RBO is high, even with RBI low.
             simulator.setInputValue(inputs.get("LT").pin(), Value.ZERO);
+            simulator.settle();
             assertAllSegments(simulator, compiled, outputIds, activeLow, true,
                     part + " LT low lights all");
             // BI/RBO blanking has priority over lamp test.
@@ -547,11 +547,6 @@ class Ti74xxTierAChipTest {
             assertAllSegments(simulator, compiled, outputIds, activeLow, false,
                     part + " BI/RBO low blanks all");
         }
-    }
-
-    private static void simulatorPower(
-            SchematicCompiler.CompiledCircuit compiled, Object ignored) {
-        // Reserved helper argument keeps fixtures independent of simulator construction.
     }
 
     private static void setBcdInputs(

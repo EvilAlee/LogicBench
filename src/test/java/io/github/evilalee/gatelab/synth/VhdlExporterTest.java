@@ -32,9 +32,9 @@ class VhdlExporterTest {
     private static final List<GateDef> DEFINITIONS = GateLibrary.load().all();
 
     @Test
-    void tiChipInstancesWithSlashAndDigitLeadingPinsExportValidSanitizedVhdl()
-            throws IOException {
-        ComponentLibrary library = ComponentLibrary.load(DEFINITIONS, directory);
+    void tiChipInstancesWithSlashAndDigitLeadingPinsExportValidSanitizedVhdl(
+            @TempDir Path temp) throws IOException {
+        ComponentLibrary library = ComponentLibrary.load(DEFINITIONS, temp);
         for (String part : List.of("74157", "74139", "74148")) {
             ComponentDefinition definition = library.get(part);
             Schematic schematic = singleTiChipWithBoundaryPins(definition);
