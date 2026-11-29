@@ -499,7 +499,7 @@ TI's page-1 description says lower-significance comparator stages connect their 
 
 **Implementation:** the model compares the four-bit A and B words first; cascade inputs are consulted only when A=B. For equal words, A_EQ_B_IN=H asserts equal; A_GT_B_IN=H with A_LT_B_IN=L asserts greater; A_LT_B_IN=H with A_GT_B_IN=L asserts less; all three cascade inputs LOW asserts both greater and less (the TI table's specified invalid-state row); A_GT_B_IN=A_LT_B_IN=H with A_EQ_B_IN=L asserts none. The test sweeps all 16×16 word pairs and all eight cascade states (2,048 vectors), so all table X cases and cascade combinations are checked against an independent integer/reference model.
 
-## 74280 — TI audit complete; implementation pending
+## 74280 — audited and implemented
 
 **TI source:** [SN74LS280 9-bit odd/even parity generator/checker](https://www.ti.com/lit/ds/symlink/sn74ls280.pdf), SDLS152 (December 1972, revised March 1988), page 1: DIP pin configuration, logic symbol and function table. SN74LS280 is offered in D or N package; library uses **DIP14 (N)**.
 
@@ -534,4 +534,4 @@ The NC terminal at pin 3 is intentionally omitted from the ComponentDefinition p
 H=HIGH, L=LOW. The outputs are complementary parity indications: ΣEVEN is HIGH exactly when the nine inputs contain an even number of HIGH values; ΣODD is HIGH exactly when the count is odd. No X/don't-care rows are specified.
 
 **Regression plan:** exhaustively test all 512 assignments of A through I. Compare ΣEVEN and ΣODD against the independent reference Integer.bitCount(mask) % 2 == 0, and verify the outputs are complementary for every vector.
-
+**Implementation:** ΣODD is the XOR of A through I; ΣEVEN is its complement. Pin 3 remains NC and is not modelled as a port. All 512 assignments are checked against parity-count reference and output complementarity.

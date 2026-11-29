@@ -93,6 +93,10 @@ class Ti74xxChipTest {
                 "A_GT_B_OUT", 5, "A_EQ_B_OUT", 6, "A_LT_B_OUT", 7, "GND", 8,
                 "B0", 9, "A0", 10, "B1", 11, "A1", 12, "A2", 13,
                 "B2", 14, "A3", 15, "VCC", 16));
+        expected.put("74280", pins(
+                "G", 1, "H", 2, "I", 4, "ΣEVEN", 5, "ΣODD", 6,
+                "GND", 7, "A", 8, "B", 9, "C", 10, "D", 11,
+                "E", 12, "F", 13, "VCC", 14));
         expected.put("74138", pins(
                 "A", 1, "B", 2, "C", 3, "G2A", 4, "G2B", 5,
                 "G1", 6, "Y7", 7, "GND", 8, "Y6", 9, "Y5", 10,

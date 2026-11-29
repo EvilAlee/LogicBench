@@ -829,6 +829,19 @@ public final class ComponentLibrary {
                         new ChipOutputExpression("Σ4", sum4),
                         new ChipOutputExpression("C4", carry4))));
 
+        List<ChipPortSpec> parity280 = List.of(
+                in("G", 1), in("H", 2), in("I", 4),
+                out("ΣEVEN", 5), out("ΣODD", 6), in("GND", 7),
+                in("A", 8), in("B", 9), in("C", 10), in("D", 11),
+                in("E", 12), in("F", 13), in("VCC", 14));
+        String oddParity = "(A ^ B ^ C ^ D ^ E ^ F ^ G ^ H ^ I)";
+        chips.add(expressionChip(gateDefinitions, "74280",
+                "9-input odd/even parity generator/checker",
+                parity280, List.of(
+                        new ChipOutputExpression("ΣEVEN", "!(" + oddParity + ")"),
+                        new ChipOutputExpression("ΣODD", oddParity)),
+                "DIP14"));
+
         List<ChipPortSpec> comparator7485 = List.of(
                 in("B3", 1), in("A_LT_B_IN", 2), in("A_EQ_B_IN", 3),
                 in("A_GT_B_IN", 4), out("A_GT_B_OUT", 5),
@@ -976,6 +989,17 @@ public final class ComponentLibrary {
             String description,
             List<ChipPortSpec> chipPorts,
             List<ChipOutputExpression> outputExpressions) {
+        return expressionChip(gateDefinitions, name, description,
+                chipPorts, outputExpressions, "DIP16");
+    }
+
+    private static ComponentDefinition expressionChip(
+            List<GateDef> gateDefinitions,
+            String name,
+            String description,
+            List<ChipPortSpec> chipPorts,
+            List<ChipOutputExpression> outputExpressions,
+            String packageType) {
         List<String> functionalInputs = chipPorts.stream()
                 .filter(port -> port.direction() == ComponentDefinition.Direction.IN)
                 .map(ChipPortSpec::name)
@@ -1041,7 +1065,7 @@ public final class ComponentLibrary {
                     port.name(), port.direction(), false, port.pin()));
         }
         return new ComponentDefinition(
-                name, description, "TTL 74xx", ports, null, "DIP16", internal);
+                name, description, "TTL 74xx", ports, null, packageType, internal);
     }
 
     private static ComponentDefinition chip(

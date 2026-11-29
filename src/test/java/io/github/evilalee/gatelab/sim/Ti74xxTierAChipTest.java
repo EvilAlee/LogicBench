@@ -573,6 +573,60 @@ class Ti74xxTierAChipTest {
     }
 
     @Test
+    void sn74280All512TiInputCombinationsMatchTheOddEvenParityTable()
+            throws IOException {
+        ComponentDefinition definition = library().get("74280");
+        assertEquals("DIP14", definition.packageType());
+        Schematic schematic = new Schematic(GATES);
+        ComponentInstance chip = schematic.addInstance(definition, 300, 200, Facing.EAST);
+        Map<String, ComponentInstance.PinGeometry> pins = pins(chip, definition);
+        Map<String, String> inputIds = new HashMap<>();
+        Map<String, String> outputIds = new HashMap<>();
+        for (ComponentDefinition.Port port : definition.ports()) {
+            ComponentInstance.PinGeometry pin = pins.get(port.name());
+            if (port.direction() == ComponentDefinition.Direction.IN) {
+                boolean high = port.name().equals("VCC");
+                addInputAt(schematic, port.name(), pin, high);
+                inputIds.put(port.name(), port.name());
+            } else {
+                String label = port.name().equals("ΣEVEN") ? "probeEven" : "probeOdd";
+                addOutputAt(schematic, label, pin);
+                outputIds.put(port.name(), label);
+            }
+        }
+        SchematicCompiler.CompiledCircuit compiled = SchematicCompiler.compileCircuit(schematic);
+        Simulator simulator = new Simulator(compiled.circuit());
+        Map<String, InputPinAccess> inputs = new HashMap<>();
+        for (String name : List.of("A", "B", "C", "D", "E", "F", "G", "H", "I",
+                "VCC", "GND")) {
+            inputs.put(name, new InputPinAccess(compiled.inputs().get(inputIds.get(name))));
+        }
+        for (int mask = 0; mask < 512; mask++) {
+            for (int bitIndex = 0; bitIndex < 9; bitIndex++) {
+                String name = String.valueOf((char) ('A' + bitIndex));
+                simulator.setInputValue(inputs.get(name).pin(), bit(mask, bitIndex));
+            }
+            simulator.setInputValue(inputs.get("VCC").pin(), Value.ONE);
+            simulator.setInputValue(inputs.get("GND").pin(), Value.ZERO);
+            simulator.settle();
+
+            boolean even = (Integer.bitCount(mask) & 1) == 0;
+            Value expectedEven = even ? Value.ONE : Value.ZERO;
+            Value expectedOdd = even ? Value.ZERO : Value.ONE;
+            Value actualEven = simulator.getProbeValue(
+                    compiled.outputs().get(outputIds.get("ΣEVEN")));
+            Value actualOdd = simulator.getProbeValue(
+                    compiled.outputs().get(outputIds.get("ΣODD")));
+            assertEquals(expectedEven, actualEven,
+                    "input mask=" + mask + ", ΣEVEN");
+            assertEquals(expectedOdd, actualOdd,
+                    "input mask=" + mask + ", ΣODD");
+            assertEquals(Value.ONE, actualEven == actualOdd ? Value.ZERO : Value.ONE,
+                    "parity outputs must be complementary, mask=" + mask);
+        }
+    }
+
+    @Test
     void sn7485All2048DataAndCascadeVectorsMatchTheTiComparatorTableAndReference()
             throws IOException {
         ComponentDefinition definition = library().get("7485");
