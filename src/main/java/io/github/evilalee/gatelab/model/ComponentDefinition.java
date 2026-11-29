@@ -68,8 +68,10 @@ public final class ComponentDefinition {
             String packageType,
             Schematic internalCircuit) {
         String normalizedPackage = normalizePackage(packageType);
+        // TI 74xx catalogue names include both four-digit (e.g. 7442)
+        // and five-digit (e.g. 74138, 74283) device designators.
         this.name = normalizedPackage != null && name != null
-                && name.trim().matches("74[0-9]{2}")
+                && name.trim().matches("74[0-9]{2,3}")
                 ? name.trim() : requireIdentifier(name, "definition name");
         this.description = requireText(description, "description");
         this.category = requireText(category, "category");
@@ -312,9 +314,12 @@ public final class ComponentDefinition {
 
     private static String requirePortIdentifier(String value, String label) {
         String text = requireText(value, label);
-        if (!text.matches("[A-Za-z0-9][A-Za-z0-9_]*")) {
+        // Physical IC names include paired terminals such as A/B and Greek sigma
+        // symbols such as Σ1..Σ4, ΣEVEN and ΣODD.
+        if (!text.matches("[A-Za-z0-9Σ][A-Za-z0-9_Σ]*(/[A-Za-z0-9][A-Za-z0-9_]*)?")) {
             throw new IllegalArgumentException(
-                    label + " must contain only letters, digits and underscores: " + value);
+                    label + " must contain letters, digits, underscores, Greek sigma and "
+                            + "at most one slash: " + value);
         }
         return text;
     }

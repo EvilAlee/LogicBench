@@ -50,6 +50,29 @@ class ComponentFileStorageTest {
     }
 
     @Test
+    void tiChipLbcompFilesRoundTripPhysicalPinTablesForTwoParts(@TempDir Path temp)
+            throws IOException {
+        ComponentLibrary library = ComponentLibrary.load(GATES, temp.resolve("built-in"));
+        for (String part : List.of("74139", "74157")) {
+            ComponentDefinition original = library.get(part);
+            Path file = temp.resolve(part + ".lbcomp");
+            ComponentLibrary.exportDefinition(original, file);
+
+            assertTrue(Files.isRegularFile(file), part + " .lbcomp file was not written");
+            ComponentDefinition loaded = ComponentLibrary.readDefinition(file, GATES);
+
+            assertEquals(original.name(), loaded.name());
+            assertEquals(original.ports(), loaded.ports(), part + " physical port names/directions");
+            assertEquals(original.packageType(), loaded.packageType());
+            assertEquals(original.hash(), loaded.hash());
+            assertEquals(original.internalCircuit().components(),
+                    loaded.internalCircuit().components());
+            assertEquals(original.internalCircuit().wires(),
+                    loaded.internalCircuit().wires());
+        }
+    }
+
+    @Test
     void portableFilePreservesOrderedClockPortMetadata(@TempDir Path temp) throws IOException {
         Schematic inner = new Schematic(GATES);
         inner.add(new PlacedComponent(

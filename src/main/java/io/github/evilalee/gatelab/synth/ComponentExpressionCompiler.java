@@ -430,7 +430,7 @@ public final class ComponentExpressionCompiler {
                 String assignedInstanceName,
                 AssignmentKind assignmentKind,
                 String assignmentName) {
-            ComponentDefinition definition = definitions.get(call.componentName());
+            ComponentDefinition definition = definitionForExpressionName(call.componentName());
             if (definition == null) {
                 List<String> valid = definitions.keySet().stream().sorted().toList();
                 throw new IllegalArgumentException(
@@ -518,6 +518,18 @@ public final class ComponentExpressionCompiler {
                                 + "'; valid instance names: " + valid);
             }
             String signal = alias.outputSignals.get(outputName);
+            if (signal == null && outputName.matches("OUT_PIN_[1-9][0-9]*")) {
+                try {
+                    int ordinal = Integer.parseInt(outputName.substring("OUT_PIN_".length()));
+                    List<ComponentDefinition.Port> outputPorts =
+                            alias.node.componentDefinition.outputPorts();
+                    if (ordinal <= outputPorts.size()) {
+                        signal = alias.outputSignals.get(outputPorts.get(ordinal - 1).name());
+                    }
+                } catch (NumberFormatException ignored) {
+                    // Fall through to the ordinary unknown-output diagnostic.
+                }
+            }
             if (signal == null) {
                 List<String> valid = alias.node.componentDefinition.outputPorts().stream()
                         .map(ComponentDefinition.Port::name).toList();
@@ -526,6 +538,17 @@ public final class ComponentExpressionCompiler {
                                 + "; valid output pins: " + valid);
             }
             return signal;
+        }
+
+        private ComponentDefinition definitionForExpressionName(String expressionName) {
+            ComponentDefinition direct = definitions.get(expressionName);
+            if (direct != null) {
+                return direct;
+            }
+            if (expressionName.matches("TI_74[0-9]{2,3}")) {
+                return definitions.get(expressionName.substring(3));
+            }
+            return null;
         }
 
         private IllegalArgumentException multiOutputDirectCallError(
@@ -549,7 +572,7 @@ public final class ComponentExpressionCompiler {
                                 + valid);
             }
             if (expression instanceof Expression.ComponentCall call) {
-                ComponentDefinition definition = definitions.get(call.componentName());
+                ComponentDefinition definition = definitionForExpressionName(call.componentName());
                 if (definition != null) {
                     return multiOutputDirectCallError(definition);
                 }
