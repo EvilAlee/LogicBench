@@ -17,6 +17,7 @@ import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Random;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -311,6 +312,20 @@ class Ti74xxTierAChipTest {
                         "G1=" + row.g1() + ", G2*=" + row.g2Star()
                                 + ", CBA=" + row.selector() + ", Y" + output);
             }
+
+            // G2* = G2A + G2B: either input alone disables the decoder.
+            // The table-row assignment above exercises G2A=1,G2B=0.
+            if (row.g1() == 1 && row.g2Star() == 1) {
+                simulator.setInputValue(g2aPin.pin(), Value.ZERO);
+                simulator.setInputValue(g2bPin.pin(), Value.ONE);
+                simulator.settle();
+                for (int output = 0; output < 8; output++) {
+                    assertEquals(Value.ONE,
+                            simulator.getProbeValue(compiled.outputs().get(
+                                    outputIdsByLabel.get("probeY" + output))),
+                            "G2A=0,G2B=1,G1=1 must disable Y" + output);
+                }
+            }
         }
     }
 
@@ -396,7 +411,8 @@ class Ti74xxTierAChipTest {
     }
 
     @Test
-    void sn74148DatasheetRowsMatchTheFlattenedPoweredPriorityEncoder() throws IOException {
+    void sn74148DatasheetRowsMatchTheFlattenedPoweredPriorityEncoderWithEveryXExpanded()
+            throws IOException {
         Schematic schematic = priorityEncoderFixture();
         SchematicCompiler.CompiledCircuit compiled = SchematicCompiler.compileCircuit(schematic);
         Simulator simulator = new Simulator(compiled.circuit());
@@ -411,37 +427,55 @@ class Ti74xxTierAChipTest {
         simulator.setInputValue(inputs.get("GND").pin(), Value.ZERO);
 
         for (PriorityEncoderRow row : SN74148_FUNCTION_TABLE) {
-            simulator.setInputValue(inputs.get("EI").pin(),
-                    row.enable() == 1 ? Value.ONE : Value.ZERO);
-            for (int input = 0; input < 8; input++) {
-                boolean high = row.selectedInput() == -2
-                        ? false : row.selectedInput() != input;
-                simulator.setInputValue(inputs.get(Integer.toString(input)).pin(),
-                        high ? Value.ONE : Value.ZERO);
+            if (row.enable() == 1) {
+                // EI=H makes all eight data inputs don't-cares: expand all 256 masks.
+                for (int highMask = 0; highMask < 256; highMask++) {
+                    assertPriorityEncoderState(simulator, inputs, outputIds, compiled,
+                            true, highMask, "TI disabled row, data mask=" + highMask);
+                }
+            } else if (row.selectedInput() == -1) {
+                // Enabled/no-request row: every data input is HIGH.
+                assertPriorityEncoderState(simulator, inputs, outputIds, compiled,
+                        false, 0xFF, "TI enabled/no-request row");
+            } else {
+                // Input i is LOW, all higher-numbered inputs are HIGH, and inputs 0..i-1
+                // are X in the table. Expand all 2^i combinations of those lower inputs.
+                int selected = row.selectedInput();
+                int higherInputsHigh = (0xFF << (selected + 1)) & 0xFF;
+                for (int lowerMask = 0; lowerMask < (1 << selected); lowerMask++) {
+                    int highMask = higherInputsHigh | lowerMask;
+                    assertPriorityEncoderState(simulator, inputs, outputIds, compiled,
+                            false, highMask,
+                            "TI row selected=" + selected + ", lower mask=" + lowerMask);
+                }
             }
-            simulator.settle();
+        }
+    }
 
-            for (int bit = 2; bit >= 0; bit--) {
-                String output = "A" + bit;
-                Value expected = ((row.encoded() >>> bit) & 1) == 1
-                        ? Value.ONE : Value.ZERO;
-                String probeId = outputIds.get("probe" + output);
-                assertNotNull(probeId, "missing output probe " + output);
-                assertEquals(expected,
-                        simulator.getProbeValue(compiled.outputs().get(probeId)),
-                        "EI=" + row.enable() + ", selected=" + row.selectedInput()
-                                + ", " + output);
-            }
-            for (String control : List.of("GS", "EO")) {
-                int expectedBit = control.equals("GS") ? row.gs() : row.eo();
-                Value expected = expectedBit == 1 ? Value.ONE : Value.ZERO;
-                String probeId = outputIds.get("probe" + control);
-                assertNotNull(probeId, "missing output probe " + control);
-                assertEquals(expected,
-                        simulator.getProbeValue(compiled.outputs().get(probeId)),
-                        "EI=" + row.enable() + ", selected=" + row.selectedInput()
-                                + ", " + control);
-            }
+    @Test
+    void sn74148MatchesHighestNumberedLowInputReferenceAcrossRandomizedVectors()
+            throws IOException {
+        Schematic schematic = priorityEncoderFixture();
+        SchematicCompiler.CompiledCircuit compiled = SchematicCompiler.compileCircuit(schematic);
+        Simulator simulator = new Simulator(compiled.circuit());
+        Map<String, String> inputIds = componentIdsByLabel(schematic, "input");
+        Map<String, String> outputIds = componentIdsByLabel(schematic, "output");
+        Map<String, InputPinAccess> inputs = new HashMap<>();
+        for (String name : List.of("EI", "0", "1", "2", "3", "4", "5", "6", "7",
+                "VCC", "GND")) {
+            inputs.put(name, new InputPinAccess(compiled.inputs().get(inputIds.get(name))));
+        }
+        simulator.setInputValue(inputs.get("VCC").pin(), Value.ONE);
+        simulator.setInputValue(inputs.get("GND").pin(), Value.ZERO);
+        Random random = new Random(0x74148);
+
+        for (int sample = 0; sample < 2048; sample++) {
+            boolean enableHigh = random.nextBoolean();
+            int highMask = random.nextInt(256);
+            assertPriorityEncoderState(simulator, inputs, outputIds, compiled,
+                    enableHigh, highMask,
+                    "random sample " + sample + ", EI=" + enableHigh
+                            + ", data mask=" + highMask);
         }
     }
 
@@ -538,7 +572,7 @@ class Ti74xxTierAChipTest {
     }
 
     @Test
-    void sn74153BothSectionsMatchTheTiFunctionRowsWithIndependentStrobes()
+    void sn74153EachSectionMatchesAllNineTiRowsWithEveryXExpandedAndBothStrobes()
             throws IOException {
         Schematic schematic = dualMultiplexerFixture();
         SchematicCompiler.CompiledCircuit compiled = SchematicCompiler.compileCircuit(schematic);
@@ -554,43 +588,57 @@ class Ti74xxTierAChipTest {
         simulator.setInputValue(inputs.get("VCC").pin(), Value.ONE);
         simulator.setInputValue(inputs.get("GND").pin(), Value.ZERO);
 
-        int rowIndex = 0;
-        for (DualMultiplexerRow row : SN74153_FUNCTION_TABLE) {
-            int selectorA = row.a() < 0 ? 0 : row.a();
-            int selectorB = row.b() < 0 ? 0 : row.b();
-            simulator.setInputValue(inputs.get("A").pin(), bit(selectorA, 0));
-            simulator.setInputValue(inputs.get("B").pin(), bit(selectorB, 0));
-            simulator.setInputValue(inputs.get("1G").pin(),
-                    row.disabled() ? Value.ONE : Value.ZERO);
-            simulator.setInputValue(inputs.get("2G").pin(),
-                    row.disabled() ? Value.ZERO : Value.ONE);
+        for (int activeSection = 1; activeSection <= 2; activeSection++) {
+            int otherSection = activeSection == 1 ? 2 : 1;
+            for (DualMultiplexerRow row : SN74153_FUNCTION_TABLE) {
+                int firstSelector = row.disabled() ? 0 : (row.b() << 1) | row.a();
+                int lastSelector = row.disabled() ? 3 : firstSelector;
+                for (int selector = firstSelector; selector <= lastSelector; selector++) {
+                    for (int dataPattern = 0; dataPattern < 16; dataPattern++) {
+                        // Expand the three X cells for each selected-data row while retaining
+                        // its specified selected value. The disabled row has all four data
+                        // pins and both select pins as X.
+                        if (!row.disabled()
+                                && ((dataPattern >>> row.selectedInput()) & 1)
+                                        != row.selectedValue()) {
+                            continue;
+                        }
+                        for (int strobeHigh = 0; strobeHigh <= 1; strobeHigh++) {
+                            simulator.setInputValue(inputs.get("A").pin(), bit(selector, 0));
+                            simulator.setInputValue(inputs.get("B").pin(), bit(selector, 1));
 
-            for (int data = 0; data < 4; data++) {
-                int firstData = data == row.selectedInput()
-                        ? row.selectedValue() : ((rowIndex + data) & 1);
-                int secondData = 1 - firstData;
-                simulator.setInputValue(inputs.get("1C" + data).pin(),
-                        firstData == 1 ? Value.ONE : Value.ZERO);
-                simulator.setInputValue(inputs.get("2C" + data).pin(),
-                        secondData == 1 ? Value.ONE : Value.ZERO);
+                            int otherPattern = (~dataPattern) & 0xF;
+                            for (int data = 0; data < 4; data++) {
+                                simulator.setInputValue(inputs.get(activeSection + "C" + data).pin(),
+                                        bit(dataPattern, data));
+                                simulator.setInputValue(inputs.get(otherSection + "C" + data).pin(),
+                                        bit(otherPattern, data));
+                            }
+                            simulator.setInputValue(inputs.get(activeSection + "G").pin(),
+                                    strobeHigh == 1 ? Value.ONE : Value.ZERO);
+                            simulator.setInputValue(inputs.get(otherSection + "G").pin(),
+                                    strobeHigh == 1 ? Value.ZERO : Value.ONE);
+                            simulator.settle();
+
+                            Value expectedActive = strobeHigh == 1
+                                    ? Value.ZERO : bit(dataPattern, selector);
+                            Value expectedOther = strobeHigh == 1
+                                    ? bit(otherPattern, selector) : Value.ZERO;
+                            assertEquals(expectedActive,
+                                    simulator.getProbeValue(compiled.outputs().get(
+                                            outputIds.get("probe" + activeSection + "Y"))),
+                                    "section " + activeSection + ", row=" + row
+                                            + ", selector=" + selector + ", data="
+                                            + dataPattern + ", G=" + strobeHigh);
+                            assertEquals(expectedOther,
+                                    simulator.getProbeValue(compiled.outputs().get(
+                                            outputIds.get("probe" + otherSection + "Y"))),
+                                    "independent section " + otherSection + ", selector="
+                                            + selector + ", data=" + otherPattern);
+                        }
+                    }
+                }
             }
-            simulator.settle();
-
-            Value expectedFirst = !row.disabled() && row.selectedValue() == 1
-                    ? Value.ONE : Value.ZERO;
-            Value expectedSecond = row.disabled() && row.selectedValue() == 0
-                    ? Value.ONE : Value.ZERO;
-            assertEquals(expectedFirst,
-                    simulator.getProbeValue(compiled.outputs().get(
-                            outputIds.get("probe1Y"))),
-                    "section 1, B=" + row.b() + ", A=" + row.a()
-                            + ", C" + row.selectedInput() + "=" + row.selectedValue());
-            assertEquals(expectedSecond,
-                    simulator.getProbeValue(compiled.outputs().get(
-                            outputIds.get("probe2Y"))),
-                    "section 2, B=" + row.b() + ", A=" + row.a()
-                            + ", C" + row.selectedInput() + "=" + (1 - row.selectedValue()));
-            rowIndex++;
         }
     }
 
@@ -737,6 +785,52 @@ class Ti74xxTierAChipTest {
         addOutputAt(schematic, "probeY", pins.get("Y"));
         addOutputAt(schematic, "probeW", pins.get("W"));
         return schematic;
+    }
+
+    private static void assertPriorityEncoderState(
+            Simulator simulator,
+            Map<String, InputPinAccess> inputs,
+            Map<String, String> outputIds,
+            SchematicCompiler.CompiledCircuit compiled,
+            boolean enableHigh,
+            int highMask,
+            String context) {
+        simulator.setInputValue(inputs.get("EI").pin(),
+                enableHigh ? Value.ONE : Value.ZERO);
+        for (int input = 0; input < 8; input++) {
+            simulator.setInputValue(inputs.get(Integer.toString(input)).pin(),
+                    bit(highMask, input));
+        }
+        simulator.settle();
+
+        int highestLow = -1;
+        if (!enableHigh) {
+            for (int input = 7; input >= 0; input--) {
+                if (((highMask >>> input) & 1) == 0) {
+                    highestLow = input;
+                    break;
+                }
+            }
+        }
+        int encoded = highestLow < 0 ? 0b111 : ((~highestLow) & 0b111);
+        for (int outputBit = 2; outputBit >= 0; outputBit--) {
+            String name = "A" + outputBit;
+            Value expected = ((encoded >>> outputBit) & 1) == 1
+                    ? Value.ONE : Value.ZERO;
+            String probeId = outputIds.get("probe" + name);
+            assertNotNull(probeId, context + ": missing probe " + name);
+            assertEquals(expected,
+                    simulator.getProbeValue(compiled.outputs().get(probeId)),
+                    context + ": " + name);
+        }
+
+        boolean anyLow = !enableHigh && highMask != 0xFF;
+        assertEquals(anyLow ? Value.ZERO : Value.ONE,
+                simulator.getProbeValue(compiled.outputs().get(outputIds.get("probeGS"))),
+                context + ": GS");
+        assertEquals((enableHigh || anyLow) ? Value.ONE : Value.ZERO,
+                simulator.getProbeValue(compiled.outputs().get(outputIds.get("probeEO"))),
+                context + ": EO");
     }
 
     private static Schematic priorityEncoderFixture() throws IOException {

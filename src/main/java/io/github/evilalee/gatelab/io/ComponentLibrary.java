@@ -760,7 +760,9 @@ public final class ComponentLibrary {
         for (int selected = 0; selected < 8; selected++) {
             List<String> conditions = new ArrayList<>();
             conditions.add("!EI");
-            for (int higherPriority = 0; higherPriority < selected; higherPriority++) {
+            // TI's input 7 has highest priority and input 0 lowest.
+            // A selected active-low input wins only when every larger input is HIGH.
+            for (int higherPriority = selected + 1; higherPriority < 8; higherPriority++) {
                 conditions.add(Integer.toString(higherPriority));
             }
             conditions.add("!" + selected);

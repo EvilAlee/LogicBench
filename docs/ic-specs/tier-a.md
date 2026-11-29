@@ -182,7 +182,7 @@ H=HIGH, L=LOW, X=irrelevant. Each decoder is independent. When its enable is HIG
 | L | X | L | H | H | H | H | H | H | H | H | L | L | H |
 | L | L | H | H | H | H | H | H | H | H | H | H | L | H |
 
-H=HIGH, L=LOW, X=irrelevant. Input 0 has highest priority; input 7 has lowest priority. With EI=H the encoder is disabled and all five outputs are HIGH. With EI=L and all data inputs HIGH, A2/A1/A0 and GS are HIGH while EO is LOW. When any data input is LOW, the highest-priority active input is encoded and GS is LOW, EO is HIGH.
+H=HIGH, L=LOW, X=irrelevant. Input 7 has highest priority; input 0 has lowest priority. With EI=H the encoder is disabled and all five outputs are HIGH. With EI=L and all data inputs HIGH, A2/A1/A0 and GS are HIGH while EO is LOW. When any data input is LOW, the highest-priority active input is encoded and GS is LOW, EO is HIGH.
 
 **Second-source cross-check:** ST [M74HC148](https://www.st.com/resource/en/datasheet/cd00000265.pdf), document CD00000265, pages 1–2, independently confirms DIP pin assignments, active-LOW data input behavior, the same priority ordering, and all ten rows of the truth table. The ST variant is HC rather than LS, but is explicitly pin/function compatible with the 74-series 148. **Not single-source.**
 
