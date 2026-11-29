@@ -208,6 +208,56 @@ class SchematicClipboardTest {
     }
 
     @Test
+    void ti74157InstanceSurvivesClipboardCopyPasteAndStillSimulatesWhenPowered(
+            @TempDir Path temp) throws Exception {
+        ComponentLibrary library = ComponentLibrary.load(DEFINITIONS, temp);
+        ComponentDefinition definition = library.get("74157");
+        Schematic source = new Schematic(DEFINITIONS);
+        ComponentInstance instance = source.addInstance(
+                definition, "U1", 300, 120, Facing.EAST);
+        Map<String, Boolean> levels = Map.ofEntries(
+                Map.entry("A/B", false), Map.entry("G", false),
+                Map.entry("1A", true), Map.entry("1B", false),
+                Map.entry("2A", false), Map.entry("2B", true),
+                Map.entry("3A", true), Map.entry("3B", false),
+                Map.entry("4A", false), Map.entry("4B", true),
+                Map.entry("VCC", true), Map.entry("GND", false));
+        List<String> selectedIds = new ArrayList<>();
+        selectedIds.add(instance.id());
+        int serial = 0;
+        for (ComponentInstance.PinGeometry pin : instance.geometry(definition).pins()) {
+            boolean isInput = pin.direction() == ComponentDefinition.Direction.IN;
+            PlacedComponent boundary = addPortAtPin(source,
+                    isInput ? "input" : "output", pin.x(), pin.y(), pin.name());
+            selectedIds.add(boundary.id());
+            if (isInput) {
+                source.setInputValue(boundary.id(), levels.getOrDefault(pin.name(), false));
+            }
+        }
+
+        Map<String, Value> expected = outputsByName(
+                source, SchematicCompiler.compileAndSettle(source));
+        assertEquals(Map.of("1Y", Value.ONE, "2Y", Value.ZERO,
+                "3Y", Value.ONE, "4Y", Value.ZERO), expected);
+
+        String encoded = SchematicClipboard.encode(source, selectedIds, List.of()).orElseThrow();
+        SchematicClipboard.Payload payload =
+                SchematicClipboard.decode(encoded, DEFINITIONS, library).orElseThrow();
+        Schematic target = new Schematic(DEFINITIONS);
+        SchematicClipboard.paste(target, payload, null, null, 40, 40).orElseThrow();
+
+        for (PlacedComponent component : target.components()) {
+            if (component.typeId().equals("input")) {
+                target.setInputValue(component.id(),
+                        levels.getOrDefault(component.label(), false));
+            }
+        }
+        Map<String, Value> pasted = outputsByName(
+                target, SchematicCompiler.compileAndSettle(target));
+        assertEquals(expected, pasted);
+    }
+
+    @Test
     void srLatchFeedbackNetsAndSimulationOutputsSurviveCopyPaste() {
         Schematic source = new Schematic(DEFINITIONS);
         PlacedComponent set = named(source.add("input", 0, 20, Facing.EAST), source, "S_N");

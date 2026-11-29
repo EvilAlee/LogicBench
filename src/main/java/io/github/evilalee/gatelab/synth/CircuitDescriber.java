@@ -116,7 +116,15 @@ public final class CircuitDescriber {
     private CircuitDescriber() {
     }
 
-    /** Describes a placed schematic without changing its labels, wires, or source values. */
+    /**
+     * Describes a placed schematic without changing its labels, wires, or source values.
+     *
+     * <p>Expression syntax cannot spell TI part names that begin with digits or physical
+     * output pins such as {@code 1Y}. For a 74xx instance, the call uses {@code TI_<part>}
+     * (for example {@code TI_74157}). Output references use {@code OUT_PIN_<n>}, where
+     * {@code n} is the one-based position in the TI definition's ordered output-port list.
+     * The instance-aware compiler maps those aliases back to the exact physical names.
+     */
     public static Description describe(Schematic schematic) {
         Objects.requireNonNull(schematic, "schematic");
         if (schematic.components().stream().anyMatch(
@@ -286,7 +294,8 @@ public final class CircuitDescriber {
             argumentsByInstance.put(box.expressionName(), arguments);
             for (Map.Entry<String, String> sourceName : box.sourceNamesByPort().entrySet()) {
                 replacements.put(sourceName.getValue(),
-                        box.expressionName() + "." + sourceName.getKey());
+                        box.expressionName() + "."
+                                + outputReferenceAlias(box.definition(), sourceName.getKey()));
             }
             for (String sinkId : box.sinkIdsByName().values()) {
                 syntheticSinkIds.add(sinkId);
@@ -323,7 +332,8 @@ public final class CircuitDescriber {
                 }
                 arguments.add(argument);
             }
-            callLines.add(box.expressionName() + " := " + box.definition().name()
+            callLines.add(box.expressionName() + " := "
+                    + componentCallAlias(box.definition().name())
                     + "(" + String.join(", ", arguments) + ")");
         }
 
@@ -350,6 +360,23 @@ public final class CircuitDescriber {
             componentIds.put(box.expressionName(), box.instance().id());
         }
         return new Description(text, componentIds);
+    }
+
+    private static String componentCallAlias(String definitionName) {
+        return definitionName.matches("74[0-9]{2,3}")
+                ? "TI_" + definitionName : definitionName;
+    }
+
+    private static String outputReferenceAlias(
+            ComponentDefinition definition, String physicalPortName) {
+        List<ComponentDefinition.Port> outputs = definition.outputPorts();
+        for (int index = 0; index < outputs.size(); index++) {
+            if (outputs.get(index).name().equals(physicalPortName)) {
+                return "OUT_PIN_" + (index + 1);
+            }
+        }
+        throw new IllegalArgumentException(
+                "unknown output port " + physicalPortName + " on " + definition.name());
     }
 
     private static boolean usedSyntheticId(List<BoxExport> boxes, String id) {

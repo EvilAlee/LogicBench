@@ -3,7 +3,10 @@ package io.github.evilalee.gatelab.synth;
 import io.github.evilalee.gatelab.io.ComponentLibrary;
 import io.github.evilalee.gatelab.io.GateLibrary;
 import io.github.evilalee.gatelab.model.ComponentDefinition;
+import io.github.evilalee.gatelab.model.ComponentInstance;
 import io.github.evilalee.gatelab.model.Facing;
+import io.github.evilalee.gatelab.model.GateDef;
+import io.github.evilalee.gatelab.model.GateGeometry;
 import io.github.evilalee.gatelab.model.PlacedComponent;
 import io.github.evilalee.gatelab.model.Schematic;
 import io.github.evilalee.gatelab.model.Value;
@@ -281,6 +284,56 @@ class CircuitDescriberTest {
                     context + ": different output value for " + output.label());
         }
         assertEquals(originalResult.oscillating(), rebuiltResult.oscillating());
+    }
+
+    @Test
+    void tiChipInstancesUseDocumentedSafeAliasesAndRoundTripThroughExpressionCompiler()
+            throws Exception {
+        ComponentLibrary library = componentLibrary();
+        for (String part : List.of("74157", "74139", "74148")) {
+            ComponentDefinition definition = library.get(part);
+            Schematic schematic = singleTiChipWithBoundaryPins(definition);
+
+            CircuitDescriber.Description description = CircuitDescriber.describe(schematic);
+
+            assertTrue(description.text().contains("TI_" + part),
+                    part + " call name should be parser-safe: " + description.text());
+            assertTrue(description.text().contains("OUT_PIN_1"),
+                    part + " output references should use ordinal aliases");
+            assertFalse(description.text().contains("A/B"),
+                    "slash-containing physical pin names must not leak into expressions");
+            ComponentExpressionCompiler.Compilation rebuilt =
+                    ComponentExpressionCompiler.compile(
+                            description.text(), DEFINITIONS, library.all());
+            assertEquals(1, rebuilt.schematic().componentInstances().size(), part);
+            SchematicCompiler.compileCircuit(rebuilt.schematic());
+        }
+    }
+
+    private static Schematic singleTiChipWithBoundaryPins(ComponentDefinition definition) {
+        Schematic schematic = new Schematic(DEFINITIONS);
+        ComponentInstance instance = schematic.addInstance(
+                definition, "U1", 500, 300, Facing.EAST);
+        GateDef input = DEFINITIONS.stream()
+                .filter(gate -> gate.family().equals("input") && gate.inputCount() == 0)
+                .findFirst().orElseThrow();
+        GateDef output = DEFINITIONS.stream()
+                .filter(gate -> gate.family().equals("output") && gate.inputCount() == 1)
+                .findFirst().orElseThrow();
+        int serial = 0;
+        for (ComponentInstance.PinGeometry pin : instance.geometry(definition).pins()) {
+            boolean isInput = pin.direction() == ComponentDefinition.Direction.IN;
+            GateGeometry.Offset offset = isInput
+                    ? GateGeometry.outputOffset(input, Facing.EAST)
+                    : GateGeometry.inputOffsets(output, Facing.EAST).getFirst();
+            PlacedComponent boundary = new PlacedComponent(
+                    "ti-boundary-" + (++serial),
+                    isInput ? "input" : "output",
+                    pin.x() - offset.x(), pin.y() - offset.y(),
+                    Facing.EAST, Map.of(), pin.name());
+            schematic.add(boundary);
+        }
+        return schematic;
     }
 
     private static Schematic combinationalSchematic(String source) {

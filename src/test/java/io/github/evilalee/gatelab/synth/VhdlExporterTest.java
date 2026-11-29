@@ -7,6 +7,7 @@ import io.github.evilalee.gatelab.model.ComponentInstance;
 import io.github.evilalee.gatelab.model.Connectivity;
 import io.github.evilalee.gatelab.model.Facing;
 import io.github.evilalee.gatelab.model.GateDef;
+import io.github.evilalee.gatelab.model.GateGeometry;
 import io.github.evilalee.gatelab.model.PlacedComponent;
 import io.github.evilalee.gatelab.model.Schematic;
 import io.github.evilalee.gatelab.sim.SchematicCompiler;
@@ -29,6 +30,26 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class VhdlExporterTest {
     private static final List<GateDef> DEFINITIONS = GateLibrary.load().all();
+
+    @Test
+    void tiChipInstancesWithSlashAndDigitLeadingPinsExportValidSanitizedVhdl()
+            throws IOException {
+        ComponentLibrary library = ComponentLibrary.load(DEFINITIONS, directory);
+        for (String part : List.of("74157", "74139", "74148")) {
+            ComponentDefinition definition = library.get(part);
+            Schematic schematic = singleTiChipWithBoundaryPins(definition);
+            String vhdl = VhdlExporter.export(schematic, part + ".lbc").text();
+
+            assertWellFormed(vhdl);
+            assertFalse(vhdl.contains("A/B"), "raw slash pin leaked into VHDL for " + part);
+            assertTrue(vhdl.contains("n_1G") || !part.equals("74139"),
+                    "digit-leading 1G must be sanitized for 74139");
+            assertTrue(vhdl.contains("A_B") || !part.equals("74157"),
+                    "A/B must be sanitized to A_B for 74157");
+            assertTrue(vhdl.contains("n_0") || !part.equals("74148"),
+                    "digit-leading 0 must be sanitized for 74148");
+        }
+    }
 
     @Test
     void fullAdderMatchesGoldenVhdl(@TempDir Path temp) throws IOException {
@@ -320,6 +341,31 @@ class VhdlExporterTest {
             index += fragment.length();
         }
         return count;
+    }
+
+    private static Schematic singleTiChipWithBoundaryPins(ComponentDefinition definition) {
+        Schematic schematic = new Schematic(DEFINITIONS);
+        ComponentInstance instance = schematic.addInstance(
+                definition, "U1", 500, 300, Facing.EAST);
+        GateDef input = DEFINITIONS.stream()
+                .filter(gate -> gate.family().equals("input") && gate.inputCount() == 0)
+                .findFirst().orElseThrow();
+        GateDef output = DEFINITIONS.stream()
+                .filter(gate -> gate.family().equals("output") && gate.inputCount() == 1)
+                .findFirst().orElseThrow();
+        int serial = 0;
+        for (ComponentInstance.PinGeometry pin : instance.geometry(definition).pins()) {
+            boolean isInput = pin.direction() == ComponentDefinition.Direction.IN;
+            GateGeometry.Offset offset = isInput
+                    ? GateGeometry.outputOffset(input, Facing.EAST)
+                    : GateGeometry.inputOffsets(output, Facing.EAST).getFirst();
+            schematic.add(new PlacedComponent(
+                    "ti-vhdl-boundary-" + (++serial),
+                    isInput ? "input" : "output",
+                    pin.x() - offset.x(), pin.y() - offset.y(),
+                    Facing.EAST, Map.of(), pin.name()));
+        }
+        return schematic;
     }
 
     private static void assertWellFormed(String vhdl) {
