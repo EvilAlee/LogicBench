@@ -535,3 +535,40 @@ H=HIGH, L=LOW. The outputs are complementary parity indications: ΣEVEN is HIGH 
 
 **Regression plan:** exhaustively test all 512 assignments of A through I. Compare ΣEVEN and ΣODD against the independent reference Integer.bitCount(mask) % 2 == 0, and verify the outputs are complementary for every vector.
 **Implementation:** ΣODD is the XOR of A through I; ΣEVEN is its complement. Pin 3 remains NC and is not modelled as a port. All 512 assignments are checked against parity-count reference and output complementarity.
+
+## 7414 — TI audit complete; implementation pending
+
+**TI source:** [SN7414 / SN74LS14 hex Schmitt-trigger inverter](https://www.ti.com/lit/ds/symlink/sn74ls14.pdf), SDLS049C (December 1983, revised November 2016). Page 3 (PDF page 3) gives the D/DB/N/NS 14-pin top-view drawing and pin-function table; page 13 (PDF page 13), Table 1, gives the inverter function table. SN7414/SN74LS14 is available in PDIP14; library uses **DIP14 (N)**.
+
+**DIP14 N top-view pin table (TI page 3):**
+
+| Pin | Signal | Direction |
+|---:|---|---|
+| 1 | 1A | IN |
+| 2 | 1Y | OUT |
+| 3 | 2A | IN |
+| 4 | 2Y | OUT |
+| 5 | 3A | IN |
+| 6 | 3Y | OUT |
+| 7 | GND | IN |
+| 8 | 4Y | OUT |
+| 9 | 4A | IN |
+| 10 | 5Y | OUT |
+| 11 | 5A | IN |
+| 12 | 6Y | OUT |
+| 13 | 6A | IN |
+| 14 | VCC | IN |
+
+**TI function table (page 13, Table 1):** each of the six channels has the same Boolean truth table.
+
+| Input A | Output Y |
+|---|---|
+| H | L |
+| L | H |
+
+The six channels are independent. The TI overview identifies the Boolean function as Y = NOT A and separately explains that the Schmitt-trigger input has distinct positive-going and negative-going switching thresholds.
+
+**Model limitation:** the digital simulator implements the static Boolean inverter truth table only. Schmitt-trigger threshold levels, hysteresis, input transition history, analog behavior, and noise immunity are not modelled. Do not interpret this component as an electrical/analog simulation of the input buffer.
+
+**Regression plan:** test all 64 combinations of the six independent inputs A1 through A6, comparing each output Y1 through Y6 with its corresponding inverted input. Also verify the exact DIP14 N pin map.
+
