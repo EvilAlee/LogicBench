@@ -536,7 +536,7 @@ H=HIGH, L=LOW. The outputs are complementary parity indications: ΣEVEN is HIGH 
 **Regression plan:** exhaustively test all 512 assignments of A through I. Compare ΣEVEN and ΣODD against the independent reference Integer.bitCount(mask) % 2 == 0, and verify the outputs are complementary for every vector.
 **Implementation:** ΣODD is the XOR of A through I; ΣEVEN is its complement. Pin 3 remains NC and is not modelled as a port. All 512 assignments are checked against parity-count reference and output complementarity.
 
-## 7414 — TI audit complete; implementation pending
+## 7414 — audited and implemented (static Boolean approximation)
 
 **TI source:** [SN7414 / SN74LS14 hex Schmitt-trigger inverter](https://www.ti.com/lit/ds/symlink/sn74ls14.pdf), SDLS049C (December 1983, revised November 2016). Page 3 (PDF page 3) gives the D/DB/N/NS 14-pin top-view drawing and pin-function table; page 13 (PDF page 13), Table 1, gives the inverter function table. SN7414/SN74LS14 is available in PDIP14; library uses **DIP14 (N)**.
 
@@ -572,3 +572,4 @@ The six channels are independent. The TI overview identifies the Boolean functio
 
 **Regression plan:** test all 64 combinations of the six independent inputs A1 through A6, comparing each output Y1 through Y6 with its corresponding inverted input. Also verify the exact DIP14 N pin map.
 
+**Implementation:** the six outputs are independent Boolean inversions: 1Y=!1A through 6Y=!6A. The ComponentDefinition retains the exact TI DIP14 pin numbers above. The description explicitly discloses that Schmitt-trigger thresholds and analog hysteresis are not modelled. Exhaustive simulation checks all 64 possible six-input vectors.

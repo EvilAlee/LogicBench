@@ -573,6 +573,55 @@ class Ti74xxTierAChipTest {
     }
 
     @Test
+    void sn7414All64InputCombinationsMatchTheSixIndependentTiInverterChannels()
+            throws IOException {
+        ComponentDefinition definition = library().get("7414");
+        assertEquals("DIP14", definition.packageType());
+        Schematic schematic = new Schematic(GATES);
+        ComponentInstance chip = schematic.addInstance(definition, 300, 200, Facing.EAST);
+        Map<String, ComponentInstance.PinGeometry> pins = pins(chip, definition);
+        Map<String, String> inputIds = new HashMap<>();
+        Map<String, String> outputIds = new HashMap<>();
+        for (ComponentDefinition.Port port : definition.ports()) {
+            ComponentInstance.PinGeometry pin = pins.get(port.name());
+            if (port.direction() == ComponentDefinition.Direction.IN) {
+                boolean high = port.name().equals("VCC");
+                addInputAt(schematic, port.name(), pin, high);
+                inputIds.put(port.name(), port.name());
+            } else {
+                String label = "probe" + port.name();
+                addOutputAt(schematic, label, pin);
+                outputIds.put(port.name(), label);
+            }
+        }
+        SchematicCompiler.CompiledCircuit compiled = SchematicCompiler.compileCircuit(schematic);
+        Simulator simulator = new Simulator(compiled.circuit());
+        Map<String, InputPinAccess> inputs = new HashMap<>();
+        for (String name : List.of("1A", "2A", "3A", "4A", "5A", "6A", "VCC", "GND")) {
+            inputs.put(name, new InputPinAccess(compiled.inputs().get(inputIds.get(name))));
+        }
+
+        for (int mask = 0; mask < 64; mask++) {
+            for (int channel = 1; channel <= 6; channel++) {
+                simulator.setInputValue(inputs.get(channel + "A").pin(),
+                        bit(mask, channel - 1));
+            }
+            simulator.setInputValue(inputs.get("VCC").pin(), Value.ONE);
+            simulator.setInputValue(inputs.get("GND").pin(), Value.ZERO);
+            simulator.settle();
+
+            for (int channel = 1; channel <= 6; channel++) {
+                Value input = bit(mask, channel - 1);
+                Value expected = input == Value.ONE ? Value.ZERO : Value.ONE;
+                String output = channel + "Y";
+                assertEquals(expected,
+                        simulator.getProbeValue(compiled.outputs().get(outputIds.get(output))),
+                        "input mask=" + mask + ", channel " + channel);
+            }
+        }
+    }
+
+    @Test
     void sn74280All512TiInputCombinationsMatchTheOddEvenParityTable()
             throws IOException {
         ComponentDefinition definition = library().get("74280");
@@ -710,15 +759,15 @@ class Ti74xxTierAChipTest {
 
             assertEquals(expectedGreater ? Value.ONE : Value.ZERO,
                     simulator.getProbeValue(compiled.outputs().get(
-                            outputIds.get("probeA_GT_B_OUT"))),
+                            outputIds.get("A_GT_B_OUT"))),
                     "A=" + a + ", B=" + b + ", cascade=" + cascade + ", GT");
             assertEquals(expectedEqual ? Value.ONE : Value.ZERO,
                     simulator.getProbeValue(compiled.outputs().get(
-                            outputIds.get("probeA_EQ_B_OUT"))),
+                            outputIds.get("A_EQ_B_OUT"))),
                     "A=" + a + ", B=" + b + ", cascade=" + cascade + ", EQ");
             assertEquals(expectedLess ? Value.ONE : Value.ZERO,
                     simulator.getProbeValue(compiled.outputs().get(
-                            outputIds.get("probeA_LT_B_OUT"))),
+                            outputIds.get("A_LT_B_OUT"))),
                     "A=" + a + ", B=" + b + ", cascade=" + cascade + ", LT");
         }
     }

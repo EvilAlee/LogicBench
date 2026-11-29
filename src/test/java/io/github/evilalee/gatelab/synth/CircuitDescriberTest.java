@@ -315,7 +315,11 @@ class CircuitDescriberTest {
             // placement/export is covered by the actual-DIP tests in this suite.
             ComponentDefinition logicalBox = new ComponentDefinition(
                     "TI_" + part, definition.description(), "User",
-                    definition.ports(), definition.primaryOutput(), definition.internalCircuit());
+                    definition.ports().stream()
+                            .map(port -> new ComponentDefinition.Port(
+                                    port.name(), port.direction(), port.isClock()))
+                            .toList(),
+                    definition.primaryOutput(), definition.internalCircuit());
             assertEquals(definition.ports(), logicalBox.ports(), part);
             ComponentExpressionCompiler.Compilation rebuilt =
                     ComponentExpressionCompiler.compile(

@@ -829,6 +829,23 @@ public final class ComponentLibrary {
                         new ChipOutputExpression("Σ4", sum4),
                         new ChipOutputExpression("C4", carry4))));
 
+        List<ChipPortSpec> inverters7414 = List.of(
+                in("1A", 1), out("1Y", 2), in("2A", 3), out("2Y", 4),
+                in("3A", 5), out("3Y", 6), in("GND", 7), out("4Y", 8),
+                in("4A", 9), out("5Y", 10), in("5A", 11), out("6Y", 12),
+                in("6A", 13), in("VCC", 14));
+        chips.add(expressionChip(gateDefinitions, "7414",
+                "Hex Schmitt-trigger inverters. Static Boolean inverter approximation; "
+                        + "Schmitt-trigger thresholds and analog hysteresis are not modelled.",
+                inverters7414, List.of(
+                        new ChipOutputExpression("1Y", "!1A"),
+                        new ChipOutputExpression("2Y", "!2A"),
+                        new ChipOutputExpression("3Y", "!3A"),
+                        new ChipOutputExpression("4Y", "!4A"),
+                        new ChipOutputExpression("5Y", "!5A"),
+                        new ChipOutputExpression("6Y", "!6A")),
+                "DIP14"));
+
         List<ChipPortSpec> parity280 = List.of(
                 in("G", 1), in("H", 2), in("I", 4),
                 out("ΣEVEN", 5), out("ΣODD", 6), in("GND", 7),
