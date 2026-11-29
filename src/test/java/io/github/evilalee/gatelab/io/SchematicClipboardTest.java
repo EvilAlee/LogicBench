@@ -20,6 +20,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -317,6 +318,76 @@ class SchematicClipboardTest {
                 SchematicClipboard.MARKER + "\nnot json", DEFINITIONS, null).isEmpty());
         assertTrue(SchematicClipboard.decode(
                 SchematicClipboard.MARKER, DEFINITIONS, null).isEmpty());
+    }
+
+    @Test
+    void repeatedPasteSeparatesLargeComponentInstancesByBoundingBoxClearance(
+            @TempDir Path temp) throws Exception {
+        ComponentLibrary library = ComponentLibrary.load(DEFINITIONS, temp);
+        ComponentDefinition fa = library.get("FA");
+        Schematic schematic = new Schematic(DEFINITIONS);
+        ComponentInstance original = schematic.addInstance(fa, 100, 100, Facing.EAST);
+
+        SchematicClipboard.Payload payload = SchematicClipboard.decode(
+                SchematicClipboard.encode(schematic, List.of(original.id()), List.of())
+                        .orElseThrow(),
+                DEFINITIONS, library).orElseThrow();
+        SchematicClipboard.PasteResult pasted = SchematicClipboard.paste(
+                schematic, payload, null, null, 20, 20).orElseThrow();
+        ComponentInstance copy = schematic.componentInstances().stream()
+                .filter(candidate -> pasted.componentIds().contains(candidate.id()))
+                .findFirst().orElseThrow();
+
+        GateGeometry.Bounds originalBounds = original.bounds(fa);
+        GateGeometry.Bounds copyBounds = copy.bounds(fa);
+        boolean separatedWithClearance =
+                copyBounds.x() + copyBounds.width() + 10 <= originalBounds.x()
+                        || originalBounds.x() + originalBounds.width() + 10 <= copyBounds.x()
+                        || copyBounds.y() + copyBounds.height() + 10 <= originalBounds.y()
+                        || originalBounds.y() + originalBounds.height() + 10 <= copyBounds.y();
+        assertTrue(separatedWithClearance,
+                "pasted component instance bounds " + copyBounds
+                        + " must maintain >= 10 world units clearance from " + originalBounds);
+    }
+
+    @Test
+    void pastingComponentInstanceAvoidsOverlappingExistingPlacedGateAndDisplayBodies(
+            @TempDir Path temp) throws Exception {
+        ComponentLibrary library = ComponentLibrary.load(DEFINITIONS, temp);
+        ComponentDefinition fa = library.get("FA");
+
+        Schematic source = new Schematic(DEFINITIONS);
+        ComponentInstance sourceFa = source.addInstance(fa, 100, 100, Facing.EAST);
+        SchematicClipboard.Payload payload = SchematicClipboard.decode(
+                SchematicClipboard.encode(source, List.of(sourceFa.id()), List.of())
+                        .orElseThrow(),
+                DEFINITIONS, library).orElseThrow();
+
+        Schematic target = new Schematic(DEFINITIONS);
+        PlacedComponent gate = target.add("and", 120, 120, Facing.EAST);
+        PlacedComponent display = target.add("seg7", 200, 120, Facing.EAST);
+
+        SchematicClipboard.PasteResult pasted = SchematicClipboard.paste(
+                target, payload, null, null, 20, 20).orElseThrow();
+        ComponentInstance placedInstance = target.componentInstances().stream()
+                .filter(candidate -> pasted.componentIds().contains(candidate.id()))
+                .findFirst().orElseThrow();
+
+        GateGeometry.Bounds instanceBounds = placedInstance.bounds(fa);
+        for (PlacedComponent existing : List.of(gate, display)) {
+            GateDef def = target.definitionFor(existing);
+            GateGeometry.Bounds raw = GateGeometry.bounds(def, existing.facing());
+            GateGeometry.Bounds existingBounds = new GateGeometry.Bounds(
+                    existing.x() + raw.x(), existing.y() + raw.y(), raw.width(), raw.height());
+            boolean separated =
+                    instanceBounds.x() + instanceBounds.width() + 10 <= existingBounds.x()
+                            || existingBounds.x() + existingBounds.width() + 10 <= instanceBounds.x()
+                            || instanceBounds.y() + instanceBounds.height() + 10 <= existingBounds.y()
+                            || existingBounds.y() + existingBounds.height() + 10 <= instanceBounds.y();
+            assertTrue(separated,
+                    "pasted instance bounds " + instanceBounds
+                            + " must clear existing " + existing.typeId() + " bounds " + existingBounds);
+        }
     }
 
     private static PlacedComponent addPortAtPin(

@@ -11,6 +11,9 @@ import java.util.Locale;
  * Binary operators are left-associative. Part calls are primary expressions.
  */
 public final class ExpressionParser {
+    public static final int MAX_NESTING_DEPTH = 128;
+    public static final int MAX_TOKENS = 4_096;
+
     private enum Kind {
         IDENTIFIER, ZERO, ONE,
         NOT, AND, NAND, XOR, XNOR, OR, NOR,
@@ -22,6 +25,7 @@ public final class ExpressionParser {
 
     private final List<Token> tokens;
     private int cursor;
+    private int depth;
 
     private ExpressionParser(String source) {
         this.tokens = tokenize(source);
@@ -81,10 +85,21 @@ public final class ExpressionParser {
 
     private Expression parseUnary() {
         if (match(Kind.NOT)) {
-            return new Expression.Unary(Expression.UnaryOperator.NOT, parseUnary());
+            Token notToken = previous();
+            enterNested(notToken);
+            try {
+                return new Expression.Unary(Expression.UnaryOperator.NOT, parseUnary());
+            } finally {
+                depth--;
+            }
         }
         Expression expression = parsePostfix();
+        int postfixDepth = 0;
         while (match(Kind.APOSTROPHE)) {
+            if (depth + (++postfixDepth) > MAX_NESTING_DEPTH) {
+                throw error(previous(),
+                        "expression nesting depth exceeds " + MAX_NESTING_DEPTH);
+            }
             expression = new Expression.Unary(Expression.UnaryOperator.NOT, expression);
         }
         return expression;
@@ -100,7 +115,12 @@ public final class ExpressionParser {
         if (match(Kind.IDENTIFIER)) {
             Token identifier = previous();
             if (match(Kind.LEFT_PAREN)) {
-                return parseComponentCall(identifier);
+                enterNested(previous());
+                try {
+                    return parseComponentCall(identifier);
+                } finally {
+                    depth--;
+                }
             }
             if (match(Kind.DOT)) {
                 Token output = peek();
@@ -113,13 +133,24 @@ public final class ExpressionParser {
         }
         if (match(Kind.LEFT_PAREN)) {
             Token opening = previous();
-            Expression nested = parseOr();
-            if (!match(Kind.RIGHT_PAREN)) {
-                throw error(peek(), "expected ')' to close '(' at position " + opening.position());
+            enterNested(opening);
+            try {
+                Expression nested = parseOr();
+                if (!match(Kind.RIGHT_PAREN)) {
+                    throw error(peek(), "expected ')' to close '(' at position " + opening.position());
+                }
+                return nested;
+            } finally {
+                depth--;
             }
-            return nested;
         }
         throw error(peek(), "expected an identifier, constant, or '('");
+    }
+
+    private void enterNested(Token token) {
+        if (++depth > MAX_NESTING_DEPTH) {
+            throw error(token, "expression nesting depth exceeds " + MAX_NESTING_DEPTH);
+        }
     }
 
     private Expression parseComponentCall(Token identifier) {
@@ -169,6 +200,10 @@ public final class ExpressionParser {
             }
 
             int start = index;
+            if (result.size() >= MAX_TOKENS) {
+                throw new ParseException(start,
+                        "expression exceeds maximum token limit (" + MAX_TOKENS + ")");
+            }
             switch (current) {
                 case '0' -> {
                     result.add(new Token(Kind.ZERO, "0", index++));

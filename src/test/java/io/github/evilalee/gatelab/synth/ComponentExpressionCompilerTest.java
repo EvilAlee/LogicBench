@@ -216,6 +216,68 @@ class ComponentExpressionCompilerTest {
                         && !component.typeId().equals("output")));
     }
 
+    @Test
+    void rawFeedbackDisabledRejectsCombinationalCyclesWhileAllowingSequentialLoops(
+            @TempDir Path temp) throws Exception {
+        ComponentLibrary library = ComponentLibrary.load(GATES, temp);
+
+        assertThrows(IllegalArgumentException.class, () ->
+                ComponentExpressionCompiler.compile(
+                        "X := !X; Y = X", GATES, library.all(),
+                        ComponentExpressionCompiler.CompileOption.BOXED_INSTANCES,
+                        false, false));
+
+        assertThrows(IllegalArgumentException.class, () ->
+                ComponentExpressionCompiler.compile(
+                        "U0 := DFF(X, CLK); X := !X; Y = U0.Q", GATES, library.all(),
+                        ComponentExpressionCompiler.CompileOption.BOXED_INSTANCES,
+                        false, false));
+
+        assertThrows(IllegalArgumentException.class, () ->
+                ComponentExpressionCompiler.compile(
+                        "FB := U0.S; U0 := HA(FB, B); Y = FB", GATES, library.all(),
+                        ComponentExpressionCompiler.CompileOption.BOXED_INSTANCES,
+                        false, false));
+
+        assertThrows(IllegalArgumentException.class, () ->
+                ComponentExpressionCompiler.compile(
+                        "U0 := HA(U0.S, B); Y = U0.C", GATES, library.all(),
+                        ComponentExpressionCompiler.CompileOption.BOXED_INSTANCES,
+                        false, false));
+
+        ComponentExpressionCompiler.Compilation sequentialLoop =
+                ComponentExpressionCompiler.compile(
+                        "FB := U0.Q; U0 := DFF(RESET_N & !FB, CLK); Y = FB",
+                        GATES, library.all(),
+                        ComponentExpressionCompiler.CompileOption.BOXED_INSTANCES,
+                        false, false);
+        assertTrue(sequentialLoop.hasSequentialInstances());
+    }
+
+    @Test
+    void rejectsDriverlessAliasCyclesAndScalarMultiOutputReferences(
+            @TempDir Path temp) throws Exception {
+        ComponentLibrary library = ComponentLibrary.load(GATES, temp);
+
+        assertThrows(IllegalArgumentException.class, () ->
+                ComponentExpressionCompiler.compile(
+                        "X := X; Y = X", GATES, library.all(),
+                        ComponentExpressionCompiler.CompileOption.BOXED_INSTANCES,
+                        true, false));
+
+        assertThrows(IllegalArgumentException.class, () ->
+                ComponentExpressionCompiler.compile(
+                        "A := B; B := A; Y = A", GATES, library.all(),
+                        ComponentExpressionCompiler.CompileOption.BOXED_INSTANCES,
+                        true, false));
+
+        assertThrows(IllegalArgumentException.class, () ->
+                compile(library, "U0 := HA(A, B); Y = !U0"));
+
+        assertThrows(IllegalArgumentException.class, () ->
+                compile(library, "U0 := HA(U0, B); Y = U0.S"));
+    }
+
     private static ComponentExpressionCompiler.Compilation compile(
             ComponentLibrary library, String source) {
         return ComponentExpressionCompiler.compile(source, GATES, library.all());

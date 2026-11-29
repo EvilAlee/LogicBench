@@ -16,7 +16,11 @@ import io.github.evilalee.gatelab.model.Schematic;
 import io.github.evilalee.gatelab.model.UndefinedInputMode;
 import io.github.evilalee.gatelab.model.WireSegment;
 
+import java.io.IOException;
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Collection;
 import java.util.ArrayList;
 import java.util.List;
@@ -31,6 +35,11 @@ public final class SchematicJson {
     public static final int CURRENT_VERSION = 1;
     public static final String FILE_EXTENSION = ".lbc";
     public static final String LEGACY_FILE_EXTENSION = ".logicbench.json";
+    public static final int MAX_DOCUMENT_BYTES = 16 * 1024 * 1024;
+    public static final int MAX_COMPONENTS = 10_000;
+    public static final int MAX_INSTANCES = 2_000;
+    public static final int MAX_WIRES = 50_000;
+    public static final int MAX_EMBEDDED_DEFINITIONS = 512;
 
     public record LoadResult(Schematic schematic, List<String> notices) {
         public LoadResult {
@@ -94,8 +103,10 @@ public final class SchematicJson {
             }
             root.add("instances", instances);
 
+            Set<String> referencedNames = schematic.referencedComponentDefinitionNames();
             JsonArray embedded = new JsonArray();
             schematic.componentDefinitions().values().stream()
+                    .filter(definition -> referencedNames.contains(definition.name()))
                     .sorted(java.util.Comparator.comparing(ComponentDefinition::name))
                     .forEach(definition -> embedded.add(
                             JsonParser.parseString(ComponentDefinitionJson.toJson(definition))));
@@ -113,6 +124,21 @@ public final class SchematicJson {
         }
         root.add("wires", wires);
         return GSON.toJson(root);
+    }
+
+    /** Reads a schematic file after enforcing {@link #MAX_DOCUMENT_BYTES} before buffering. */
+    public static LoadResult readFileWithNotices(
+            Path file, Collection<GateDef> definitions, ComponentLibrary library)
+            throws IOException {
+        Objects.requireNonNull(file, "file");
+        long size = Files.size(file);
+        if (size > MAX_DOCUMENT_BYTES) {
+            throw new IllegalArgumentException(
+                    "Schematic file exceeds maximum supported size ("
+                            + MAX_DOCUMENT_BYTES + " bytes): " + size + " bytes");
+        }
+        String json = Files.readString(file, StandardCharsets.UTF_8);
+        return fromJsonWithNotices(json, definitions, library);
     }
 
     /**
@@ -134,6 +160,11 @@ public final class SchematicJson {
             String json, Collection<GateDef> definitions, ComponentLibrary library) {
         Objects.requireNonNull(json, "json");
         Objects.requireNonNull(definitions, "definitions");
+        if (json.length() > MAX_DOCUMENT_BYTES) {
+            throw new IllegalArgumentException(
+                    "Schematic JSON exceeds maximum supported length ("
+                            + MAX_DOCUMENT_BYTES + " characters)");
+        }
 
         final JsonElement parsed;
         try {
@@ -169,6 +200,11 @@ public final class SchematicJson {
                 throw new IllegalArgumentException("document.componentDefinitions must be an array");
             }
             JsonArray embeddedDefinitions = definitionsElement.getAsJsonArray();
+            if (embeddedDefinitions.size() > MAX_EMBEDDED_DEFINITIONS) {
+                throw new IllegalArgumentException(
+                        "document.componentDefinitions exceeds maximum supported count ("
+                                + MAX_EMBEDDED_DEFINITIONS + "): " + embeddedDefinitions.size());
+            }
             for (int index = 0; index < embeddedDefinitions.size(); index++) {
                 ComponentDefinition embedded = ComponentDefinitionJson.fromJson(
                         embeddedDefinitions.get(index).toString(), definitions);
@@ -192,6 +228,11 @@ public final class SchematicJson {
             }
         }
         JsonArray componentArray = array(root, "components", "document");
+        if (componentArray.size() > MAX_COMPONENTS) {
+            throw new IllegalArgumentException(
+                    "document.components exceeds maximum supported count ("
+                            + MAX_COMPONENTS + "): " + componentArray.size());
+        }
         Set<String> ids = new HashSet<>();
         for (int index = 0; index < componentArray.size(); index++) {
             String context = "components[" + index + "]";
@@ -285,6 +326,11 @@ public final class SchematicJson {
                 throw new IllegalArgumentException("document.instances must be an array");
             }
             JsonArray instanceArray = instancesElement.getAsJsonArray();
+            if (instanceArray.size() > MAX_INSTANCES) {
+                throw new IllegalArgumentException(
+                        "document.instances exceeds maximum supported count ("
+                                + MAX_INSTANCES + "): " + instanceArray.size());
+            }
             for (int index = 0; index < instanceArray.size(); index++) {
                 String context = "instances[" + index + "]";
                 JsonElement element = instanceArray.get(index);
@@ -336,6 +382,11 @@ public final class SchematicJson {
         }
 
         JsonArray wireArray = array(root, "wires", "document");
+        if (wireArray.size() > MAX_WIRES) {
+            throw new IllegalArgumentException(
+                    "document.wires exceeds maximum supported count ("
+                            + MAX_WIRES + "): " + wireArray.size());
+        }
         for (int index = 0; index < wireArray.size(); index++) {
             String context = "wires[" + index + "]";
             JsonElement element = wireArray.get(index);

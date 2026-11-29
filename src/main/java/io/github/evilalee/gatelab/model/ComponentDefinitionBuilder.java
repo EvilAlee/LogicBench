@@ -27,12 +27,27 @@ public final class ComponentDefinitionBuilder {
     /**
      * Creates a reusable component with exactly the selected input/output/clock ports.
      * Every source interface component must be represented once in the ordered selection list.
+     * Single-output components default {@code primaryOutput} to that output; multi-output
+     * components leave {@code primaryOutput} unset ({@code null}) unless specified explicitly.
      */
     public static ComponentDefinition create(
             String name,
             String description,
             String category,
             List<PortSelection> orderedSelections,
+            Schematic sourceCircuit) {
+        return create(name, description, category, orderedSelections, null, sourceCircuit);
+    }
+
+    /**
+     * Creates a reusable component with an optional explicit {@code primaryOutput} port name.
+     */
+    public static ComponentDefinition create(
+            String name,
+            String description,
+            String category,
+            List<PortSelection> orderedSelections,
+            String explicitPrimaryOutput,
             Schematic sourceCircuit) {
         Objects.requireNonNull(sourceCircuit, "sourceCircuit");
         Objects.requireNonNull(orderedSelections, "orderedSelections");
@@ -104,11 +119,13 @@ public final class ComponentDefinitionBuilder {
                     "component definition must include at least one output port");
         }
 
-        String primaryOutput = ports.stream()
+        List<String> outputNames = ports.stream()
                 .filter(port -> port.direction() == ComponentDefinition.Direction.OUT)
                 .map(ComponentDefinition.Port::name)
-                .findFirst()
-                .orElseThrow();
+                .toList();
+        String primaryOutput = explicitPrimaryOutput != null && !explicitPrimaryOutput.isBlank()
+                ? explicitPrimaryOutput.trim()
+                : outputNames.size() == 1 ? outputNames.getFirst() : null;
         return new ComponentDefinition(
                 name, description, category, ports, primaryOutput, internalCircuit);
     }

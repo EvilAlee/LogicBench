@@ -63,4 +63,27 @@ class ExpressionDialogTest {
         assertEquals(1, internal.netlist().outputs().size());
         assertEquals("F", internal.netlist().outputs().getFirst().name());
     }
+
+    @Test
+    void libraryComponentExpressionsAlsoSurfaceOutputReuseHint(
+            @org.junit.jupiter.api.io.TempDir java.nio.file.Path tempDir) throws Exception {
+        var gates = io.github.evilalee.gatelab.io.GateLibrary.load().all();
+        var library = io.github.evilalee.gatelab.io.ComponentLibrary.load(gates, tempDir);
+        var reused = io.github.evilalee.gatelab.synth.ComponentExpressionCompiler.compile(
+                "U0 := FA(A, B, CIN)\nS0 = U0.S\nINV_S0 = ~S0",
+                gates, library.all());
+        assertEquals(
+                "S0 is both an output and used by another line. "
+                        + "Use := for an internal signal with no pin.",
+                ExpressionDialog.outputReuseHint(reused));
+        assertTrue(ExpressionDialog.formatCombinationalStatus(
+                        List.copyOf(reused.inputComponentIds().keySet()),
+                        ExpressionDialog.outputReuseHint(reused))
+                .contains("S0 is both an output and used by another line."));
+
+        var internalOnly = io.github.evilalee.gatelab.synth.ComponentExpressionCompiler.compile(
+                "U0 := FA(A, B, CIN)\nS0 := U0.S\nINV_S0 = ~S0",
+                gates, library.all());
+        assertNull(ExpressionDialog.outputReuseHint(internalOnly));
+    }
 }

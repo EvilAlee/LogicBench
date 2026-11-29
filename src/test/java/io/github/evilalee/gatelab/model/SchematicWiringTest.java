@@ -69,4 +69,78 @@ class SchematicWiringTest {
                 schematic.wires());
         assertTrue(schematic.wires().contains(untouched));
     }
+
+    @Test
+    void addWireCoalescesOverlappingAndContainedCollinearSegmentsWithoutMergingOrthogonalJunctions() {
+        Schematic schematic = new Schematic(GateLibrary.load().all());
+        assertTrue(schematic.addWire(0, 20, 40, 20));
+        assertFalse(schematic.addWire(10, 20, 30, 20),
+                "segment strictly contained in existing span must not create a duplicate wire");
+        assertEquals(List.of(new WireSegment(0, 20, 40, 20)), schematic.wires());
+
+        assertTrue(schematic.addWire(20, 20, 60, 20),
+                "partially overlapping collinear segment must coalesce into single span");
+        assertEquals(List.of(new WireSegment(0, 20, 60, 20)), schematic.wires());
+
+        WireSegment verticalTap = new WireSegment(30, 20, 30, 50);
+        assertTrue(schematic.addWire(verticalTap));
+        assertEquals(List.of(new WireSegment(0, 20, 60, 20), verticalTap), schematic.wires());
+    }
+
+    @Test
+    void addCoalescedWireMergesAbuttingCollinearSegmentsIntoOneSpan() {
+        Schematic schematic = new Schematic(GateLibrary.load().all());
+        assertTrue(schematic.addCoalescedWire(0, 10, 30, 10));
+        assertTrue(schematic.addCoalescedWire(30, 10, 70, 10));
+        assertEquals(List.of(new WireSegment(0, 10, 70, 10)), schematic.wires());
+
+        assertTrue(schematic.addCoalescedWire(100, 10, 130, 10));
+        assertTrue(schematic.addCoalescedWire(70, 10, 100, 10),
+                "bridging two collinear spans must coalesce all three into one continuous wire");
+        assertEquals(List.of(new WireSegment(0, 10, 130, 10)), schematic.wires());
+    }
+
+    @Test
+    void isOutputTappedRecognizesComponentInstanceAndDisplayInputs() {
+        List<GateDef> gates = GateLibrary.load().all();
+        Schematic internal = new Schematic(gates);
+        internal.add(new PlacedComponent("in-a", "input", 0, 0, Facing.EAST, java.util.Map.of(), "A"));
+        internal.add(new PlacedComponent("out-y", "output", 120, 0, Facing.EAST, java.util.Map.of(), "Y"));
+        ComponentDefinition subcircuit = ComponentDefinition.fromCircuit(
+                "BUF_BOX", "Buffer box", "Custom", "Y", internal);
+
+        Schematic schematic = new Schematic(gates);
+        PlacedComponent out = schematic.add("output", 100, 100, Facing.EAST);
+        Connectivity.PinPosition outPin = schematic.pinPositions().stream()
+                .filter(pin -> pin.componentId().equals(out.id()))
+                .findFirst().orElseThrow();
+        assertFalse(schematic.isOutputTapped(out.id()));
+
+        ComponentInstance instance = schematic.addInstance(subcircuit, 220, 100, Facing.EAST);
+        Connectivity.PinPosition instanceIn = instance.pinPositions(subcircuit).stream()
+                .filter(pin -> pin.pinId().equals("A"))
+                .findFirst().orElseThrow();
+        schematic.addWire(outPin.x(), outPin.y(), instanceIn.x(), outPin.y());
+        if (outPin.y() != instanceIn.y()) {
+            schematic.addWire(instanceIn.x(), outPin.y(), instanceIn.x(), instanceIn.y());
+        }
+        assertTrue(schematic.isOutputTapped(out.id()),
+                "Output pin feeding a ComponentInstance IN port must be reported as tapped");
+
+        Schematic displaySchematic = new Schematic(gates);
+        PlacedComponent outForDisplay = displaySchematic.add("output", 100, 100, Facing.EAST);
+        Connectivity.PinPosition outForDisplayPin = displaySchematic.pinPositions().stream()
+                .filter(pin -> pin.componentId().equals(outForDisplay.id()))
+                .findFirst().orElseThrow();
+        PlacedComponent seg7 = displaySchematic.add("seg7", 240, 120, Facing.EAST);
+        Connectivity.PinPosition segA = displaySchematic.pinPositions().stream()
+                .filter(pin -> pin.componentId().equals(seg7.id()) && pin.pinId().equals("in0"))
+                .findFirst().orElseThrow();
+        displaySchematic.addWire(outForDisplayPin.x(), outForDisplayPin.y(), segA.x(), outForDisplayPin.y());
+        if (outForDisplayPin.y() != segA.y()) {
+            displaySchematic.addWire(segA.x(), outForDisplayPin.y(), segA.x(), segA.y());
+        }
+        assertTrue(displaySchematic.isOutputTapped(outForDisplay.id()),
+                "Output pin feeding a 7-segment display input must be reported as tapped");
+    }
 }

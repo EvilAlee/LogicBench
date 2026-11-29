@@ -88,5 +88,20 @@ class AiConfigTest {
         AiConfig config = AiConfig.load(Map.of(), directory, AiConfig.DEFAULT_BASE_URL);
         assertFalse(config.hasApiKey());
         assertFalse(config.toString().contains("not-json-secret"));
+        assertTrue(config.settingsWarning().isPresent(),
+                "malformed ai.json must populate a redacted settingsWarning");
+        assertTrue(config.settingsWarning().orElseThrow().contains("ai.json"));
+        assertFalse(config.settingsWarning().orElseThrow().contains("not-json-secret"),
+                "settingsWarning must never echo raw file contents or partial keys");
+    }
+
+    @Test
+    void validOrMissingSettingsHaveEmptyWarning() throws Exception {
+        AiConfig missing = AiConfig.load(Map.of(), directory, AiConfig.DEFAULT_BASE_URL);
+        assertTrue(missing.settingsWarning().isEmpty());
+
+        Files.writeString(directory.resolve("ai.json"), "{\"model\":\"gemini-3.8-flash\"}");
+        AiConfig valid = AiConfig.load(Map.of(), directory, AiConfig.DEFAULT_BASE_URL);
+        assertTrue(valid.settingsWarning().isEmpty());
     }
 }

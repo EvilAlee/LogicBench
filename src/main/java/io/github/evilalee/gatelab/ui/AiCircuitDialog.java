@@ -283,6 +283,7 @@ public final class AiCircuitDialog extends JDialog {
         if (cacheOnly) {
             appendLog("AI cache-only mode is enabled; network calls are disabled.");
         }
+        config.settingsWarning().ifPresent(warning -> appendLog("Warning: " + warning));
         if (!config.hasApiKey()) {
             appendLog("No Gemini API key configured. Bundled and user caches remain available.");
         }
@@ -313,17 +314,39 @@ public final class AiCircuitDialog extends JDialog {
     }
 
     private String keyStatusText() {
-        return switch (config.keySource()) {
-            case ENV -> "Gemini key found (source: env)";
-            case FILE -> "Gemini key found (source: file)";
-            case NONE -> "No Gemini API key configured";
-        };
+        return formatKeyStatusText(config);
     }
 
     private String setupHelpText() {
-        if (config.hasApiKey()) return cacheOnly ? "Offline cache mode." : " ";
-        return "Add {\"apiKey\":\"YOUR_KEY\",\"model\":\"gemini-3.8-flash\"} to "
+        return formatSetupHelpText(config, cacheOnly);
+    }
+
+    static String formatKeyStatusText(AiConfig config) {
+        Objects.requireNonNull(config, "config");
+        boolean hasWarning = config.settingsWarning().isPresent();
+        return switch (config.keySource()) {
+            case ENV -> hasWarning
+                    ? "Gemini key found (source: env; ai.json has syntax errors)"
+                    : "Gemini key found (source: env)";
+            case FILE -> "Gemini key found (source: file)";
+            case NONE -> hasWarning
+                    ? "No Gemini API key configured (invalid ai.json)"
+                    : "No Gemini API key configured";
+        };
+    }
+
+    static String formatSetupHelpText(AiConfig config, boolean cacheOnly) {
+        Objects.requireNonNull(config, "config");
+        String warning = config.settingsWarning().orElse(null);
+        if (config.hasApiKey()) {
+            if (warning != null) {
+                return cacheOnly ? warning + " Offline cache mode." : warning;
+            }
+            return cacheOnly ? "Offline cache mode." : " ";
+        }
+        String instructions = "Add {\"apiKey\":\"YOUR_KEY\",\"model\":\"gemini-3.8-flash\"} to "
                 + config.configFile() + " or set GEMINI_API_KEY.";
+        return warning == null ? instructions : warning + " " + instructions;
     }
 
     private boolean isExplainMode() {

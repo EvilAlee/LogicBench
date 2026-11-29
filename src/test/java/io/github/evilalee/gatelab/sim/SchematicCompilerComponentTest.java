@@ -199,6 +199,36 @@ class SchematicCompilerComponentTest {
         assertTrue(expressionFailure.getMessage().contains("component instances"));
     }
 
+    @Test
+    void rootUndefinedInputModePropagatesIntoNestedComponentDefinitions() {
+        Schematic internal = new Schematic(GATES);
+        internal.add(new PlacedComponent("and-gate", "and", 200, 100, Facing.EAST));
+        Connectivity.PinPosition in0 = pin(internal, "and-gate", "in0");
+        Connectivity.PinPosition out = pin(internal, "and-gate", "out");
+        addInputAt(internal, "in-a", "A", in0.x(), in0.y());
+        addOutputAt(internal, "out-y", "Y", out.x(), out.y());
+        ComponentDefinition inner = ComponentDefinition.fromCircuit(
+                "BareAndInner", "2-input AND with in1 bare", "Test", "Y", internal);
+        ComponentDefinition outer = wrapDefinition("BareAndOuter", inner);
+
+        Fixture parent = topLevelFixture(outer, Set.of("IN"), Set.of("OUT"));
+        parent.schematic().setInputValue(parent.inputIds().get("IN"), true);
+
+        parent.schematic().setUndefinedInputMode(
+                io.github.evilalee.gatelab.model.UndefinedInputMode.IGNORE);
+        SchematicCompiler.SimulationResult ignoredResult =
+                SchematicCompiler.compileAndSettle(parent.schematic());
+        assertEquals(Value.ONE,
+                ignoredResult.outputValues().get(parent.outputIds().get("OUT")));
+
+        parent.schematic().setUndefinedInputMode(
+                io.github.evilalee.gatelab.model.UndefinedInputMode.ERROR);
+        SchematicCompiler.SimulationResult errorResult =
+                SchematicCompiler.compileAndSettle(parent.schematic());
+        assertEquals(Value.X,
+                errorResult.outputValues().get(parent.outputIds().get("OUT")));
+    }
+
     private static ComponentDefinition halfAdderDefinition() {
         ExpressionCompiler.Compilation compilation = ExpressionCompiler.compile(
                 "S = A ^ B; C = A & B", false, true);

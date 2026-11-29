@@ -244,6 +244,7 @@ public final class SchematicCompiler {
         private final UnionFind<NetRef> unionFind = new UnionFind<>();
         private final Map<NetRef, Pin> representativePins = new LinkedHashMap<>();
         private final boolean chipsNeedPower;
+        private final UndefinedInputMode undefinedInputMode;
         private ScopeTopology rootScope;
         private NetRef unknownSourceNet;
         private int nextSyntheticNetIndex = -1;
@@ -251,6 +252,7 @@ public final class SchematicCompiler {
         private Flattener(Schematic root, boolean chipsNeedPower) {
             Objects.requireNonNull(root, "root");
             this.chipsNeedPower = chipsNeedPower;
+            this.undefinedInputMode = root.undefinedInputMode();
         }
 
         private void compileScope(
@@ -269,7 +271,7 @@ public final class SchematicCompiler {
             }
 
             boolean ignoreBareInputs =
-                    schematic.undefinedInputMode() == UndefinedInputMode.IGNORE;
+                    undefinedInputMode == UndefinedInputMode.IGNORE;
             for (PlacedComponent placed : schematic.components()) {
                 if (!topLevel && isBoundaryPort(placed)) {
                     continue;

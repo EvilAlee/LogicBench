@@ -32,7 +32,7 @@ import java.util.stream.Collectors;
 public final class SchematicClipboard {
     public static final String MARKER = "LOGICBENCH-CLIPBOARD v1";
     private static final int GRID = PlacedComponent.GRID_SPACING;
-    private static final int MAX_SPIRAL_CELLS = 20;
+    private static final int MAX_SPIRAL_CELLS = 32;
     private static final List<Offset> SPIRAL = buildSpiral();
 
     public record Payload(Schematic schematic, List<String> notices) {
@@ -275,9 +275,13 @@ public final class SchematicClipboard {
     }
 
     private static void requireCompatibleDefinitions(Schematic target, Schematic source) {
+        Set<String> activeNames = target.referencedComponentDefinitionNames();
         Map<String, ComponentDefinition> existing = target.componentDefinitions();
         for (Map.Entry<String, ComponentDefinition> entry
                 : source.componentDefinitions().entrySet()) {
+            if (!activeNames.contains(entry.getKey())) {
+                continue;
+            }
             ComponentDefinition previous = existing.get(entry.getKey());
             if (previous != null && !previous.hash().equals(entry.getValue().hash())) {
                 throw new IllegalArgumentException(
@@ -311,8 +315,22 @@ public final class SchematicClipboard {
                 minY == Integer.MAX_VALUE ? 0 : minY);
     }
 
+    private record BodyBounds(GateGeometry.Bounds bounds, boolean largeBox) {
+    }
+
     private static boolean preservesSeparation(
             Schematic target, Schematic source, int deltaX, int deltaY) {
+        List<BodyBounds> existingBodies = collectBodyBounds(target, 0, 0);
+        List<BodyBounds> incomingBodies = collectBodyBounds(source, deltaX, deltaY);
+        for (BodyBounds incoming : incomingBodies) {
+            for (BodyBounds existing : existingBodies) {
+                if ((incoming.largeBox() || existing.largeBox())
+                        && intersectsWithClearance(incoming.bounds(), existing.bounds(), GRID)) {
+                    return false;
+                }
+            }
+        }
+
         Set<Connectivity.Point> existingNodes = new LinkedHashSet<>();
         for (Connectivity.PinPosition pin : target.pinPositions()) {
             existingNodes.add(new Connectivity.Point(pin.x(), pin.y()));
@@ -346,6 +364,45 @@ public final class SchematicClipboard {
             }
         }
         return true;
+    }
+
+    private static List<BodyBounds> collectBodyBounds(
+            Schematic schematic, int deltaX, int deltaY) {
+        List<BodyBounds> result = new ArrayList<>(
+                schematic.components().size() + schematic.componentInstances().size());
+        for (PlacedComponent component : schematic.components()) {
+            GateGeometry.Bounds relative = GateGeometry.bounds(
+                    schematic.definitionFor(component), component.facing());
+            GateGeometry.Bounds world = new GateGeometry.Bounds(
+                    Math.addExact(Math.addExact(component.x(), relative.x()), deltaX),
+                    Math.addExact(Math.addExact(component.y(), relative.y()), deltaY),
+                    relative.width(),
+                    relative.height());
+            result.add(new BodyBounds(world, DisplayComponent.isDisplay(component.typeId())));
+        }
+        for (ComponentInstance instance : schematic.componentInstances()) {
+            GateGeometry.Bounds bounds =
+                    instance.bounds(schematic.componentDefinitionFor(instance));
+            GateGeometry.Bounds world = new GateGeometry.Bounds(
+                    Math.addExact(bounds.x(), deltaX),
+                    Math.addExact(bounds.y(), deltaY),
+                    bounds.width(),
+                    bounds.height());
+            result.add(new BodyBounds(world, true));
+        }
+        return result;
+    }
+
+    private static boolean intersectsWithClearance(
+            GateGeometry.Bounds first, GateGeometry.Bounds second, int clearance) {
+        long firstRight = (long) first.x() + first.width();
+        long firstBottom = (long) first.y() + first.height();
+        long secondRight = (long) second.x() + second.width();
+        long secondBottom = (long) second.y() + second.height();
+        return (long) first.x() < secondRight + clearance
+                && (long) second.x() < firstRight + clearance
+                && (long) first.y() < secondBottom + clearance
+                && (long) second.y() < firstBottom + clearance;
     }
 
     private static boolean liesOnAnyWire(

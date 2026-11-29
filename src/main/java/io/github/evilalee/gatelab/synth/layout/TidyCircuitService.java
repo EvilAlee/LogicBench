@@ -1,15 +1,18 @@
 package io.github.evilalee.gatelab.synth.layout;
 
+import io.github.evilalee.gatelab.model.Component;
 import io.github.evilalee.gatelab.model.Facing;
 import io.github.evilalee.gatelab.model.DisplayComponent;
 import io.github.evilalee.gatelab.model.Connectivity;
 import io.github.evilalee.gatelab.model.GateDef;
+import io.github.evilalee.gatelab.model.InputPin;
+import io.github.evilalee.gatelab.model.OutputProbe;
 import io.github.evilalee.gatelab.model.PlacedComponent;
 import io.github.evilalee.gatelab.model.Schematic;
 import io.github.evilalee.gatelab.model.SchematicSnapshot;
 import io.github.evilalee.gatelab.model.Value;
 import io.github.evilalee.gatelab.sim.SchematicCompiler;
-import io.github.evilalee.gatelab.sim.PinStateHelper;
+import io.github.evilalee.gatelab.sim.Simulator;
 import io.github.evilalee.gatelab.synth.SchematicNetlistExtractor;
 import io.github.evilalee.gatelab.synth.FeedbackCircuitExtractor;
 
@@ -19,6 +22,7 @@ import java.util.Collection;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 
@@ -151,6 +155,7 @@ public final class TidyCircuitService {
         extraction.gateComponentIds().forEach((signal, oldId) -> {
             String newId = layout.gateComponentIds().get(signal);
             newToOldIds.put(newId, oldId);
+            labelsByNewId.put(newId, oldById.get(oldId).label());
         });
         extraction.constantComponentIds().forEach((signal, oldId) -> {
             String newId = layout.constantComponentIds().get(signal);
@@ -221,6 +226,12 @@ public final class TidyCircuitService {
             labelsByNewId.put(newId,
                     DisplayComponent.isDisplay(old.typeId()) ? name : old.label());
         });
+        extraction.gateComponentIds().forEach((signal, oldId) -> {
+            String newId = layout.gateComponentIds().get(signal);
+            if (newId != null) {
+                labelsByNewId.put(newId, oldById.get(oldId).label());
+            }
+        });
         original.components().stream()
                 .filter(PlacedComponent::isFixedSource)
                 .sorted(Comparator.comparing(PlacedComponent::id))
@@ -262,47 +273,90 @@ public final class TidyCircuitService {
 
         Schematic before = copy(original, definitions);
         Schematic after = copy(tidied, definitions);
+        SchematicCompiler.CompiledCircuit beforeCompiled =
+                SchematicCompiler.compileCircuit(before);
+        SchematicCompiler.CompiledCircuit afterCompiled =
+                SchematicCompiler.compileCircuit(after);
+        Simulator beforeSimulator = new Simulator(beforeCompiled.circuit());
+        Simulator afterSimulator = new Simulator(afterCompiled.circuit());
+
+        InputPin[] beforeInputs = new InputPin[inputNames.size()];
+        InputPin[] afterInputs = new InputPin[inputNames.size()];
+        for (int index = 0; index < inputNames.size(); index++) {
+            String name = inputNames.get(index);
+            beforeInputs[index] = Objects.requireNonNull(
+                    beforeCompiled.inputs().get(extraction.inputComponentIds().get(name)),
+                    "missing compiled input before tidy: " + name);
+            afterInputs[index] = Objects.requireNonNull(
+                    afterCompiled.inputs().get(layout.inputComponentIds().get(name)),
+                    "missing compiled input after tidy: " + name);
+        }
+
+        Map<String, PlacedComponent> beforeById = new HashMap<>();
+        for (PlacedComponent component : before.components()) {
+            beforeById.put(component.id(), component);
+        }
+        Map<String, OutputProbe> beforeAllProbes = new HashMap<>(beforeCompiled.outputs());
+        for (Component component : beforeCompiled.circuit().components()) {
+            if (component instanceof OutputProbe probe) {
+                beforeAllProbes.put(probe.id(), probe);
+            }
+        }
+        List<DisplayComponent.SinkPin> beforeDisplaySinks = DisplayComponent.sinkPins(before);
+
+        List<String> outputNames = List.copyOf(oldOutputIds.keySet());
+        OutputProbe[] beforeProbes = new OutputProbe[outputNames.size()];
+        OutputProbe[] afterProbes = new OutputProbe[outputNames.size()];
+        for (int index = 0; index < outputNames.size(); index++) {
+            String name = outputNames.get(index);
+            String oldComponentId = oldOutputIds.get(name);
+            PlacedComponent oldComponent = Objects.requireNonNull(
+                    beforeById.get(oldComponentId),
+                    "missing component before tidy: " + oldComponentId);
+            if (DisplayComponent.isDisplay(oldComponent.typeId())) {
+                DisplayComponent.SinkPin sink = beforeDisplaySinks.stream()
+                        .filter(candidate -> candidate.componentId().equals(oldComponentId)
+                                && candidate.portName().equals(name))
+                        .findFirst().orElseThrow();
+                String probeId = oldComponentId + "."
+                        + sink.pinName().toLowerCase(Locale.ROOT);
+                beforeProbes[index] = Objects.requireNonNull(
+                        beforeAllProbes.get(probeId),
+                        "missing display probe before tidy: " + probeId);
+            } else {
+                beforeProbes[index] = Objects.requireNonNull(
+                        beforeCompiled.outputs().get(oldComponentId),
+                        "missing output probe before tidy: " + oldComponentId);
+            }
+            String newComponentId = newOutputIds.get(name);
+            afterProbes[index] = Objects.requireNonNull(
+                    afterCompiled.outputs().get(newComponentId),
+                    "missing output probe after tidy: " + newComponentId);
+        }
+
         int rowCount = 1 << inputNames.size();
         for (int row = 0; row < rowCount; row++) {
             for (int index = 0; index < inputNames.size(); index++) {
                 int shift = inputNames.size() - 1 - index;
-                boolean high = ((row >>> shift) & 1) != 0;
-                String name = inputNames.get(index);
-                before.setInputValue(extraction.inputComponentIds().get(name), high);
-                after.setInputValue(layout.inputComponentIds().get(name), high);
+                Value bit = ((row >>> shift) & 1) != 0 ? Value.ONE : Value.ZERO;
+                beforeSimulator.setInputValue(beforeInputs[index], bit);
+                afterSimulator.setInputValue(afterInputs[index], bit);
             }
 
-            SchematicCompiler.SimulationResult oldResult =
-                    SchematicCompiler.compileAndSettle(before);
-            SchematicCompiler.SimulationResult newResult =
-                    SchematicCompiler.compileAndSettle(after);
-            if (oldResult.oscillating() || newResult.oscillating()) {
+            beforeSimulator.settle();
+            afterSimulator.settle();
+            if (beforeSimulator.isOscillating() || afterSimulator.isOscillating()) {
                 throw new IllegalStateException(
                         "Tidy circuit equivalence check oscillated on input row " + row + ".");
             }
-            PinStateHelper.Result oldPinStates = PinStateHelper.analyze(before, oldResult);
-            for (String name : oldOutputIds.keySet()) {
-                String oldComponentId = oldOutputIds.get(name);
-                PlacedComponent oldComponent = before.components().stream()
-                        .filter(component -> component.id().equals(oldComponentId))
-                        .findFirst().orElseThrow();
-                Value oldValue;
-                if (DisplayComponent.isDisplay(oldComponent.typeId())) {
-                    String pinId = DisplayComponent.sinkPins(before).stream()
-                            .filter(sink -> sink.componentId().equals(oldComponentId)
-                                    && sink.portName().equals(name))
-                            .map(DisplayComponent.SinkPin::pinId)
-                            .findFirst().orElseThrow();
-                    oldValue = oldPinStates.requirePin(oldComponentId, pinId).value();
-                } else {
-                    oldValue = oldResult.outputValues().get(oldComponentId);
-                }
-                Value newValue = newResult.outputValues().get(newOutputIds.get(name));
+            for (int index = 0; index < outputNames.size(); index++) {
+                Value oldValue = beforeSimulator.getProbeValue(beforeProbes[index]);
+                Value newValue = afterSimulator.getProbeValue(afterProbes[index]);
                 if (oldValue != newValue) {
                     throw new IllegalStateException(
                             "Tidy circuit equivalence check failed on row " + row
-                                    + " for output " + name + ": before=" + oldValue
-                                    + ", after=" + newValue + ".");
+                                    + " for output " + outputNames.get(index)
+                                    + ": before=" + oldValue + ", after=" + newValue + ".");
                 }
             }
         }

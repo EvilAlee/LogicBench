@@ -44,4 +44,39 @@ class CanvasComponentInstancePaintTest {
         assertEquals(1, panel.schematic().componentInstances().size());
         assertEquals("DFF", panel.schematic().componentInstances().getFirst().definitionName());
     }
+
+    @Test
+    void unconnectedComponentInstanceInputPinsRequireUndefinedWarningDotsAndPaintCleanly() {
+        CanvasPanel panel = new CanvasPanel();
+        panel.setSize(420, 320);
+        var fa = panel.componentLibrary().get("FA");
+        var instance = panel.schematic().addInstance(fa, "U_FA", 140, 120, Facing.EAST);
+        panel.schematic().setLabel(instance.id(), "STAGE0");
+
+        for (var pin : instance.pinPositions(fa)) {
+            var port = fa.ports().stream()
+                    .filter(candidate -> candidate.name().equals(pin.pinId()))
+                    .findFirst().orElseThrow();
+            boolean expected = port.direction() == ComponentDefinition.Direction.IN;
+            assertEquals(expected,
+                    CanvasPanel.requiresInputWarningDot(panel.schematic(), pin),
+                    "Port " + pin.pinId() + " (" + port.direction() + ") warning-dot eligibility");
+        }
+
+        // Paint rotated sources and labeled instance across all facings without error.
+        for (Facing facing : Facing.values()) {
+            PlacedComponent vcc = panel.schematic().add("vcc", 60, 60, facing);
+            panel.schematic().setLabel(vcc.id(), "PWR_" + facing.name());
+            PlacedComponent out = panel.schematic().add("output", 300, 60, facing);
+            panel.schematic().setLabel(out.id(), "OUT_" + facing.name());
+        }
+
+        BufferedImage image = new BufferedImage(420, 320, BufferedImage.TYPE_INT_ARGB);
+        Graphics2D graphics = image.createGraphics();
+        try {
+            assertDoesNotThrow(() -> panel.paint(graphics));
+        } finally {
+            graphics.dispose();
+        }
+    }
 }

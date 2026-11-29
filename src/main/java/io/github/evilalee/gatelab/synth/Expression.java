@@ -12,26 +12,35 @@ public sealed interface Expression
     /** Distinct variable names in left-to-right source order. */
     default List<String> variables() {
         LinkedHashSet<String> names = new LinkedHashSet<>();
-        collectVariables(this, names);
-        return List.copyOf(names);
-    }
-
-    private static void collectVariables(Expression expression, LinkedHashSet<String> names) {
-        switch (expression) {
-            case Constant ignored -> {
+        java.util.ArrayDeque<Expression> stack = new java.util.ArrayDeque<>();
+        stack.push(this);
+        while (!stack.isEmpty()) {
+            switch (stack.pop()) {
+                case Constant ignored -> {
+                }
+                case Variable variable -> names.add(variable.name());
+                case Unary unary -> stack.push(unary.operand());
+                case Binary binary -> {
+                    stack.push(binary.right());
+                    stack.push(binary.left());
+                }
+                case PartCall call -> {
+                    List<Expression> arguments = call.arguments();
+                    for (int index = arguments.size() - 1; index >= 0; index--) {
+                        stack.push(arguments.get(index));
+                    }
+                }
+                case ComponentCall call -> {
+                    List<Expression> arguments = call.arguments();
+                    for (int index = arguments.size() - 1; index >= 0; index--) {
+                        stack.push(arguments.get(index));
+                    }
+                }
+                case ComponentOutput ignored -> {
+                }
             }
-            case Variable variable -> names.add(variable.name());
-            case Unary unary -> collectVariables(unary.operand(), names);
-            case Binary binary -> {
-                collectVariables(binary.left(), names);
-                collectVariables(binary.right(), names);
-            }
-            case PartCall call -> call.arguments().forEach(argument ->
-                    collectVariables(argument, names));
-            case ComponentCall call -> call.arguments().forEach(argument ->
-                    collectVariables(argument, names));
-            case ComponentOutput ignored -> { }
         }
+        return List.copyOf(names);
     }
 
     record Constant(boolean value) implements Expression {

@@ -14,6 +14,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 
 /** Loads Gemini settings without ever exposing the API key in diagnostics. */
 public final class AiConfig {
@@ -30,15 +31,18 @@ public final class AiConfig {
     private final KeySource keySource;
     private final Path configDirectory;
     private final String baseUrl;
+    private final String settingsWarning;
 
     private AiConfig(String apiKey, String model, List<String> fallbackModels,
-                     KeySource keySource, Path configDirectory, String baseUrl) {
+                     KeySource keySource, Path configDirectory, String baseUrl,
+                     String settingsWarning) {
         this.apiKey = apiKey;
         this.model = model;
         this.fallbackModels = List.copyOf(fallbackModels);
         this.keySource = keySource;
         this.configDirectory = configDirectory;
         this.baseUrl = baseUrl;
+        this.settingsWarning = settingsWarning;
     }
 
     public static AiConfig load() {
@@ -52,10 +56,15 @@ public final class AiConfig {
         String fileKey = null;
         String fileModel = null;
         List<String> fileFallbackModels = new ArrayList<>();
+        String settingsWarning = null;
         Path settings = directory.resolve("ai.json");
         if (Files.isRegularFile(settings)) {
             try {
-                JsonObject json = JsonParser.parseString(Files.readString(settings)).getAsJsonObject();
+                JsonElement parsed = JsonParser.parseString(Files.readString(settings));
+                if (!parsed.isJsonObject()) {
+                    throw new IllegalStateException("ai.json root must be a JSON object");
+                }
+                JsonObject json = parsed.getAsJsonObject();
                 if (json.has("apiKey") && !json.get("apiKey").isJsonNull()) {
                     fileKey = nonBlank(json.get("apiKey").getAsString());
                 }
@@ -71,8 +80,20 @@ public final class AiConfig {
                         }
                     }
                 }
-            } catch (RuntimeException | IOException ignored) {
+            } catch (IOException ignored) {
+                // Never echo file contents in diagnostics.
+                settingsWarning = "Could not read " + settings
+                        + "; local file settings were ignored.";
+                fileKey = null;
+                fileModel = null;
+                fileFallbackModels.clear();
+            } catch (RuntimeException ignored) {
                 // Invalid local settings are treated as absent; never echo file contents.
+                settingsWarning = "Malformed ai.json at " + settings
+                        + " (invalid JSON syntax); local file settings were ignored.";
+                fileKey = null;
+                fileModel = null;
+                fileFallbackModels.clear();
             }
         }
         String envKey = nonBlank(environment.get("GEMINI_API_KEY"));
@@ -83,7 +104,7 @@ public final class AiConfig {
         LinkedHashSet<String> uniqueFallbacks = new LinkedHashSet<>(fileFallbackModels);
         uniqueFallbacks.remove(model);
         return new AiConfig(key, model, List.copyOf(uniqueFallbacks),
-                source, directory, stripTrailingSlash(baseUrl));
+                source, directory, stripTrailingSlash(baseUrl), settingsWarning);
     }
 
     public static Path defaultConfigDirectory() {
@@ -137,6 +158,7 @@ public final class AiConfig {
     public Path configDirectory() { return configDirectory; }
     public Path configFile() { return configDirectory.resolve("ai.json"); }
     public String baseUrl() { return baseUrl; }
+    public Optional<String> settingsWarning() { return Optional.ofNullable(settingsWarning); }
 
     @Override
     public String toString() {

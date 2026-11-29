@@ -26,11 +26,20 @@ public final class SchematicNetlistExtractor {
     public record Extraction(
             Netlist netlist,
             Map<String, String> inputComponentIds,
-            Map<String, String> outputComponentIds) {
+            Map<String, String> outputComponentIds,
+            Map<String, String> gateComponentIds) {
         public Extraction {
             Objects.requireNonNull(netlist, "netlist");
             inputComponentIds = orderedCopy(inputComponentIds);
             outputComponentIds = orderedCopy(outputComponentIds);
+            gateComponentIds = orderedCopy(gateComponentIds);
+        }
+
+        public Extraction(
+                Netlist netlist,
+                Map<String, String> inputComponentIds,
+                Map<String, String> outputComponentIds) {
+            this(netlist, inputComponentIds, outputComponentIds, Map.of());
         }
 
         private static Map<String, String> orderedCopy(Map<String, String> source) {
@@ -201,6 +210,7 @@ public final class SchematicNetlistExtractor {
         }
 
         List<Netlist.Gate> netlistGates = new ArrayList<>();
+        Map<String, String> gateIds = new LinkedHashMap<>();
         for (PlacedComponent gate : gates) {
             GateOperator operator = GateOperator.valueOf(
                     gate.typeId().toUpperCase(java.util.Locale.ROOT));
@@ -211,7 +221,9 @@ public final class SchematicNetlistExtractor {
                         signalByNet,
                         gate.typeId() + " " + gate.id() + " input " + index));
             }
-            netlistGates.add(new Netlist.Gate(gateSignals.get(gate.id()), operator, sources));
+            String signal = gateSignals.get(gate.id());
+            netlistGates.add(new Netlist.Gate(signal, operator, sources));
+            gateIds.put(signal, gate.id());
         }
 
         List<Netlist.Output> netlistOutputs = new ArrayList<>();
@@ -227,7 +239,7 @@ public final class SchematicNetlistExtractor {
                 inputs.stream().map(input -> inputNames.get(input.id())).toList(),
                 netlistOutputs,
                 netlistGates);
-        return new Extraction(netlist, inputIds, outputIds);
+        return new Extraction(netlist, inputIds, outputIds, gateIds);
     }
 
     private static String requireDrivenSignal(

@@ -271,6 +271,49 @@ class SchematicJsonTest {
         assertNotEquals(loadedId, placed.id());
     }
 
+    @Test
+    void rejectsOversizedSchematicAndExcessiveComponentPorts(
+            @org.junit.jupiter.api.io.TempDir Path temp) throws Exception {
+        Path oversized = temp.resolve("huge.lbc");
+        try (var channel = java.nio.channels.FileChannel.open(
+                oversized,
+                java.nio.file.StandardOpenOption.CREATE_NEW,
+                java.nio.file.StandardOpenOption.WRITE)) {
+            channel.position(SchematicJson.MAX_DOCUMENT_BYTES);
+            channel.write(java.nio.ByteBuffer.wrap(new byte[]{' '}));
+        }
+        IllegalArgumentException fileTooLarge = assertThrows(
+                IllegalArgumentException.class,
+                () -> SchematicJson.readFileWithNotices(oversized, DEFINITIONS, null));
+        assertTrue(fileTooLarge.getMessage().contains("exceeds maximum supported size"));
+
+        StringBuilder portsJson = new StringBuilder();
+        portsJson.append("{\"formatVersion\":1,\"name\":\"ManyPorts\",\"description\":\"d\",")
+                .append("\"category\":\"Custom\",\"hash\":\"00\",\"ports\":[");
+        for (int i = 0; i <= ComponentFileJson.MAX_PORTS; i++) {
+            if (i > 0) {
+                portsJson.append(',');
+            }
+            portsJson.append("{\"name\":\"P").append(i)
+                    .append("\",\"direction\":\"IN\",\"isClock\":false}");
+        }
+        portsJson.append("],\"internalCircuit\":{\"version\":1,\"components\":[],\"wires\":[]}}");
+        IllegalArgumentException tooManyPorts = assertThrows(
+                IllegalArgumentException.class,
+                () -> ComponentFileJson.fromJson(portsJson.toString(), DEFINITIONS));
+        assertTrue(tooManyPorts.getMessage().contains("exceeds maximum supported count"));
+
+        Path target = temp.resolve("atomic.lbc");
+        io.github.evilalee.gatelab.util.AtomicFiles.writeString(target, "{\"version\":1}");
+        io.github.evilalee.gatelab.util.AtomicFiles.writeString(
+                target, "{\"version\":1,\"components\":[],\"wires\":[]}");
+        assertEquals("{\"version\":1,\"components\":[],\"wires\":[]}",
+                java.nio.file.Files.readString(target));
+        try (var entries = java.nio.file.Files.list(temp)) {
+            assertTrue(entries.noneMatch(p -> p.getFileName().toString().endsWith(".tmp")));
+        }
+    }
+
     private static void assertInvalid(String json, String messagePart) {
         IllegalArgumentException exception = assertThrows(
                 IllegalArgumentException.class, () -> SchematicJson.fromJson(json, DEFINITIONS));
