@@ -334,6 +334,7 @@ public final class CanvasPanel extends JPanel {
         selectedIds.clear();
         selectedWires.clear();
         previewTypeId = null;
+        previewComponentName = null;
         activeTool = Tool.EDIT;
         panning = false;
         lastPanPoint = null;
@@ -571,6 +572,7 @@ public final class CanvasPanel extends JPanel {
         selectedIds.clear();
         selectedWires.clear();
         previewTypeId = null;
+        previewComponentName = null;
         activeTool = Tool.EDIT;
         panning = false;
         lastPanPoint = null;
@@ -905,9 +907,16 @@ public final class CanvasPanel extends JPanel {
         nameEditorFocusListener = listener == null ? () -> { } : listener;
     }
 
+    String previewComponentName() {
+        return previewComponentName;
+    }
+
     public AttributePanelState attributePanelState() {
         if (activeTool == Tool.ADD && previewTypeId != null) {
             return attributeStateForTool(previewTypeId);
+        }
+        if (activeTool == Tool.ADD && previewComponentName != null) {
+            return attributeStateForComponentTool(previewComponentName);
         }
         if (selectedIds.size() != 1) {
             return AttributePanelState.empty();
@@ -916,7 +925,13 @@ public final class CanvasPanel extends JPanel {
         PlacedComponent selected = schematic.components().stream()
                 .filter(component -> component.id().equals(selectedId))
                 .findFirst().orElse(null);
-        return selected == null ? AttributePanelState.empty() : attributeStateForComponent(selected);
+        if (selected != null) {
+            return attributeStateForComponent(selected);
+        }
+        ComponentInstance instance = schematic.componentInstances().stream()
+                .filter(candidate -> candidate.id().equals(selectedId))
+                .findFirst().orElse(null);
+        return instance == null ? AttributePanelState.empty() : attributeStateForInstance(instance);
     }
 
     /** Applies an attribute edit from the attribute table or the Add-mode tool preview. */
@@ -927,15 +942,24 @@ public final class CanvasPanel extends JPanel {
         if (activeTool == Tool.ADD && previewTypeId != null) {
             return setToolAttribute(previewTypeId, key, value);
         }
+        if (activeTool == Tool.ADD && previewComponentName != null) {
+            return setComponentToolAttribute(previewComponentName, key, value);
+        }
         if (selectedIds.size() != 1) {
             return false;
         }
         String id = selectedIds.iterator().next();
+        ComponentInstance selectedInstance = schematic.componentInstances().stream()
+                .filter(candidate -> candidate.id().equals(id))
+                .findFirst().orElse(null);
+        if (selectedInstance != null) {
+            return setInstanceAttribute(selectedInstance, key, value);
+        }
         try {
             beginHistoryGesture();
             if (key.equals("name")) {
-                PlacedComponent selected = selectedComponents().getFirst();
-                if (!isNameEditableType(selected.typeId())) {
+                List<PlacedComponent> components = selectedComponents();
+                if (components.isEmpty() || !isNameEditableType(components.getFirst().typeId())) {
                     history.cancelPending();
                     return false;
                 }
@@ -968,6 +992,109 @@ public final class CanvasPanel extends JPanel {
             notifyAttributeStateChanged();
             return false;
         }
+    }
+
+    private boolean setComponentToolAttribute(String definitionName, String key, String value) {
+        if (!"facing".equals(key)) {
+            statusMessageListener.accept("Not available");
+            notifyAttributeStateChanged();
+            return false;
+        }
+        try {
+            String normalized = ComponentAttributeRegistry.normalizeValue("and", "facing", value);
+            Facing selectedFacing = Facing.valueOf(normalized);
+            componentFacingByName.put(definitionName, selectedFacing);
+            if (activeTool == Tool.ADD && definitionName.equals(previewComponentName)) {
+                previewFacing = selectedFacing;
+            }
+            statusMessageListener.accept("");
+            notifyAttributeStateChanged();
+            repaint();
+            return true;
+        } catch (IllegalArgumentException exception) {
+            statusMessageListener.accept("Not available");
+            notifyAttributeStateChanged();
+            return false;
+        }
+    }
+
+    private boolean setInstanceAttribute(
+            ComponentInstance instance, String key, String value) {
+        try {
+            if ("name".equals(key)) {
+                beginHistoryGesture();
+                schematic.setLabel(instance.id(), value);
+                commitHistoryGesture();
+                statusMessageListener.accept("");
+                notifySelectionChanged();
+                repaint();
+                return true;
+            }
+            if ("facing".equals(key)) {
+                String normalized = ComponentAttributeRegistry.normalizeValue("and", "facing", value);
+                Facing nextFacing = Facing.valueOf(normalized);
+                beginHistoryGesture();
+                boolean linksFollowed = schematic.setFacing(instance.id(), nextFacing);
+                commitHistoryGesture();
+                statusMessageListener.accept(linksFollowed ? "" : "Some wires could not follow");
+                notifySelectionChanged();
+                repaint();
+                return true;
+            }
+            statusMessageListener.accept("Not available");
+            notifyAttributeStateChanged();
+            return false;
+        } catch (IllegalArgumentException exception) {
+            history.cancelPending();
+            statusMessageListener.accept("Not available");
+            notifyAttributeStateChanged();
+            return false;
+        }
+    }
+
+    private AttributePanelState attributeStateForComponentTool(String definitionName) {
+        ComponentDefinition definition = componentLibrary.get(definitionName);
+        Facing facing = componentFacingByName.getOrDefault(definitionName, Facing.EAST);
+        List<AttributeRow> rows = new ArrayList<>();
+        rows.add(readOnlyAttributeRow("component", "Component", definition.name()));
+        rows.add(readOnlyAttributeRow("package", "Package",
+                definition.isChipStyle() ? definition.packageType() : "Box"));
+        rows.add(readOnlyAttributeRow("ports", "Ports",
+                definition.inputPorts().size() + " in, " + definition.outputPorts().size() + " out"));
+        rows.add(facingAttributeRow(facing));
+        return new AttributePanelState(definition.name(), rows);
+    }
+
+    private AttributePanelState attributeStateForInstance(ComponentInstance instance) {
+        ComponentDefinition definition = schematic.componentDefinitionFor(instance);
+        List<AttributeRow> rows = new ArrayList<>();
+        rows.add(readOnlyAttributeRow("component", "Component", definition.name()));
+        rows.add(readOnlyAttributeRow("instanceId", "Instance ID", instance.id()));
+        rows.add(readOnlyAttributeRow("package", "Package",
+                definition.isChipStyle() ? definition.packageType() : "Box"));
+        rows.add(readOnlyAttributeRow("ports", "Ports",
+                definition.inputPorts().size() + " in, " + definition.outputPorts().size() + " out"));
+        rows.add(facingAttributeRow(instance.rotation()));
+        rows.add(new AttributeRow(
+                "name", "Name", new AttributeOption(instance.label(), instance.label()), List.of()));
+        return new AttributePanelState(definition.name(), rows);
+    }
+
+    private static AttributeRow readOnlyAttributeRow(String key, String label, String value) {
+        return new AttributeRow(key, label, new AttributeOption(value, value), List.of());
+    }
+
+    private static AttributeRow facingAttributeRow(Facing facing) {
+        List<AttributeOption> options = List.of(
+                new AttributeOption("EAST", ComponentAttributeRegistry.displayValue("facing", "EAST")),
+                new AttributeOption("SOUTH", ComponentAttributeRegistry.displayValue("facing", "SOUTH")),
+                new AttributeOption("WEST", ComponentAttributeRegistry.displayValue("facing", "WEST")),
+                new AttributeOption("NORTH", ComponentAttributeRegistry.displayValue("facing", "NORTH")));
+        AttributeOption selected = options.stream()
+                .filter(option -> option.value().equals(facing.name()))
+                .findFirst()
+                .orElse(options.getFirst());
+        return new AttributeRow("facing", "Facing", selected, options);
     }
 
     private boolean setToolAttribute(String family, String key, String value) {
@@ -1135,6 +1262,7 @@ public final class CanvasPanel extends JPanel {
                 autoWirePreviewScreenBounds());
         clearAutoWirePending();
         previewTypeId = null;
+        previewComponentName = null;
         activeTool = Tool.EDIT;
         resetGesture();
         toolModeListener.accept(activeTool);
@@ -1153,6 +1281,7 @@ public final class CanvasPanel extends JPanel {
                 autoWirePreviewScreenBounds());
         clearAutoWirePending();
         previewTypeId = null;
+        previewComponentName = null;
         activeTool = Tool.POKE;
         resetGesture();
         toolModeListener.accept(activeTool);
@@ -2094,7 +2223,7 @@ public final class CanvasPanel extends JPanel {
             if (gestureMoved) {
                 chooseWireAxis(event.getPoint());
                 for (WireSegment segment : wirePreviewSegments()) {
-                    schematic.addWire(segment);
+                    schematic.addCoalescedWire(segment);
                     finalWireBounds = union(finalWireBounds,
                             wireSegmentScreenBounds(segment, DIRTY_REGION_MARGIN + 3));
                 }
@@ -2633,6 +2762,10 @@ public final class CanvasPanel extends JPanel {
         for (PlacedComponent component : schematic.components()) {
             componentsById.put(component.id(), component);
         }
+        Map<String, ComponentInstance> instancesById = new HashMap<>();
+        for (ComponentInstance instance : schematic.componentInstances()) {
+            instancesById.put(instance.id(), instance);
+        }
         Rectangle clip = graphics.getClipBounds();
 
         for (PinStateHelper.Pin pin : result.pins().values()) {
@@ -2643,8 +2776,13 @@ public final class CanvasPanel extends JPanel {
             int dy = moving ? moveDeltaY : 0;
             Point2D.Double screen = transform.worldToScreen(
                     position.x() + dx, position.y() + dy);
+            boolean inputWarning = isInputWarningPin(
+                    componentsById.get(position.componentId()),
+                    instancesById.get(position.componentId()),
+                    schematic,
+                    position);
             PinDotStyle.Style style = PinDotStyle.forPin(
-                    pin.state(), isGateInput(componentsById.get(position.componentId()), position),
+                    pin.state(), inputWarning,
                     transform.scale());
             paintPinDot(graphics, screen, style, clip);
         }
@@ -2662,10 +2800,34 @@ public final class CanvasPanel extends JPanel {
         }
     }
 
-    private static boolean isGateInput(
-            PlacedComponent component, Connectivity.PinPosition position) {
-        return component != null && isGateComponent(component)
-                && position.pinId().startsWith("in");
+    static boolean requiresInputWarningDot(
+            Schematic schematic, Connectivity.PinPosition position) {
+        Objects.requireNonNull(schematic, "schematic");
+        Objects.requireNonNull(position, "position");
+        PlacedComponent component = schematic.components().stream()
+                .filter(candidate -> candidate.id().equals(position.componentId()))
+                .findFirst().orElse(null);
+        ComponentInstance instance = component != null ? null
+                : schematic.componentInstances().stream()
+                        .filter(candidate -> candidate.id().equals(position.componentId()))
+                        .findFirst().orElse(null);
+        return isInputWarningPin(component, instance, schematic, position);
+    }
+
+    private static boolean isInputWarningPin(
+            PlacedComponent component,
+            ComponentInstance instance,
+            Schematic schematic,
+            Connectivity.PinPosition position) {
+        if (component != null) {
+            return isGateComponent(component) && position.pinId().startsWith("in");
+        }
+        if (instance != null) {
+            return schematic.componentDefinitionFor(instance).ports().stream()
+                    .anyMatch(port -> port.name().equals(position.pinId())
+                            && port.direction() == ComponentDefinition.Direction.IN);
+        }
+        return false;
     }
 
     private static boolean isEndpoint(WireSegment wire, Connectivity.Point point) {
@@ -2736,21 +2898,65 @@ public final class CanvasPanel extends JPanel {
                     return;
                 }
             } else {
-                boolean labelOnLeft = component.typeId().equals("input")
-                        || component.typeId().equals("constant");
-                double labelX = labelOnLeft
-                        ? originX + bounds.x() : originX + bounds.x() + bounds.width();
-                double labelY = originY + bounds.y() + bounds.height() / 2.0;
-                Point2D.Double screen = transform.worldToScreen(labelX, labelY);
-                x = (float) (labelOnLeft
-                        ? screen.x - textWidth - 6.0 : screen.x + 6.0);
-                baseline = (float) (screen.y
-                        + (metrics.getAscent() - metrics.getDescent()) / 2.0);
+                Facing side = labelSideForIo(component, definition);
+                switch (side) {
+                    case WEST -> {
+                        Point2D.Double screen = transform.worldToScreen(
+                                originX + bounds.x(),
+                                originY + bounds.y() + bounds.height() / 2.0);
+                        x = (float) (screen.x - textWidth - 6.0);
+                        baseline = (float) (screen.y
+                                + (metrics.getAscent() - metrics.getDescent()) / 2.0);
+                    }
+                    case EAST -> {
+                        Point2D.Double screen = transform.worldToScreen(
+                                originX + bounds.x() + bounds.width(),
+                                originY + bounds.y() + bounds.height() / 2.0);
+                        x = (float) (screen.x + 6.0);
+                        baseline = (float) (screen.y
+                                + (metrics.getAscent() - metrics.getDescent()) / 2.0);
+                    }
+                    case NORTH -> {
+                        Point2D.Double screen = transform.worldToScreen(
+                                originX + bounds.x() + bounds.width() / 2.0,
+                                originY + bounds.y());
+                        x = (float) (screen.x - textWidth / 2.0);
+                        baseline = (float) (screen.y - 6.0);
+                    }
+                    case SOUTH -> {
+                        Point2D.Double screen = transform.worldToScreen(
+                                originX + bounds.x() + bounds.width() / 2.0,
+                                originY + bounds.y() + bounds.height());
+                        x = (float) (screen.x - textWidth / 2.0);
+                        baseline = (float) (screen.y + metrics.getAscent() + 4.0);
+                    }
+                    default -> throw new AssertionError(side);
+                }
             }
             labelGraphics.drawString(component.label(), x, baseline);
         } finally {
             labelGraphics.dispose();
         }
+    }
+
+    static Facing labelSideForIo(PlacedComponent component, GateDef definition) {
+        Objects.requireNonNull(component, "component");
+        Objects.requireNonNull(definition, "definition");
+        boolean isSource = definition.inputs().isEmpty() && definition.output() != null;
+        if (isSource) {
+            return switch (component.facing()) {
+                case EAST -> Facing.WEST;
+                case SOUTH -> Facing.NORTH;
+                case WEST -> Facing.EAST;
+                case NORTH -> Facing.SOUTH;
+            };
+        }
+        return switch (component.facing()) {
+            case EAST -> Facing.EAST;
+            case SOUTH -> Facing.SOUTH;
+            case WEST -> Facing.WEST;
+            case NORTH -> Facing.NORTH;
+        };
     }
 
     /**

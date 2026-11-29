@@ -61,4 +61,95 @@ class CanvasPanelAttributeTest {
         assertEquals(Facing.EAST, canvas.schematic().components().getFirst().facing());
         assertEquals(placed.id(), canvas.schematic().components().getFirst().id());
     }
+
+    @Test
+    void selectedComponentInstanceExposesReadOnlyMetadataAndUndoableFacingAndLabelEdits() {
+        CanvasPanel canvas = new CanvasPanel();
+        var fa = canvas.componentLibrary().definition("FA").orElseThrow();
+        canvas.placeComponentFromDrop("FA", new Point(160, 140));
+
+        var instance = canvas.schematic().componentInstances().getFirst();
+        CanvasPanel.AttributePanelState state = canvas.attributePanelState();
+        assertEquals("FA", state.title());
+        assertEquals(List.of("Component", "Instance ID", "Package", "Ports", "Facing", "Name"),
+                state.rows().stream().map(CanvasPanel.AttributeRow::label).toList());
+        assertFalse(state.rows().get(0).editable());
+        assertFalse(state.rows().get(1).editable());
+        assertFalse(state.rows().get(2).editable());
+        assertFalse(state.rows().get(3).editable());
+        assertTrue(state.rows().get(4).editable());
+        assertTrue(state.rows().get(5).editable());
+        assertEquals(instance.id(), state.rows().get(1).textValue());
+        assertTrue(state.rows().get(3).textValue().contains(
+                fa.inputs().size() + " in"));
+
+        assertTrue(canvas.setSelectedAttribute("facing", "SOUTH"));
+        assertEquals(Facing.SOUTH,
+                canvas.schematic().componentInstances().getFirst().facing());
+        assertTrue(canvas.setSelectedComponentName("ADDER_0"));
+        assertEquals("ADDER_0",
+                canvas.schematic().componentInstances().getFirst().label());
+
+        assertTrue(canvas.undo());
+        assertEquals("", canvas.schematic().componentInstances().getFirst().label());
+        assertTrue(canvas.undo());
+        assertEquals(Facing.EAST,
+                canvas.schematic().componentInstances().getFirst().facing());
+    }
+
+    @Test
+    void switchingModesOrReplacingSchematicClearsComponentAddModePreviewName() {
+        CanvasPanel canvas = new CanvasPanel();
+
+        canvas.enterComponentAddMode("FA");
+        assertEquals("FA", canvas.previewComponentName());
+        assertEquals("FA", canvas.attributePanelState().title());
+        canvas.setEditMode();
+        assertNull(canvas.previewComponentName());
+
+        canvas.enterComponentAddMode("FA");
+        assertEquals("FA", canvas.previewComponentName());
+        canvas.setPokeMode();
+        assertNull(canvas.previewComponentName());
+
+        canvas.enterComponentAddMode("FA");
+        assertEquals("FA", canvas.previewComponentName());
+        canvas.replaceSchematic(new io.github.evilalee.gatelab.model.Schematic(
+                io.github.evilalee.gatelab.io.GateLibrary.load().all()));
+        assertNull(canvas.previewComponentName());
+    }
+
+    @Test
+    void ioLabelSideRespectsSourceOppositeFacingAndSinkAlongFacingAcrossAllRotations() {
+        var library = io.github.evilalee.gatelab.io.GateLibrary.load();
+        var inputDef = library.all().stream()
+                .filter(def -> def.family().equals("input"))
+                .findFirst().orElseThrow();
+        var vccDef = library.all().stream()
+                .filter(def -> def.family().equals("vcc"))
+                .findFirst().orElseThrow();
+        var outputDef = library.all().stream()
+                .filter(def -> def.family().equals("output"))
+                .findFirst().orElseThrow();
+
+        // Sources place label opposite their output pin direction (facing):
+        assertEquals(Facing.WEST, CanvasPanel.labelSideForIo(
+                new PlacedComponent("i1", "input", 0, 0, Facing.EAST), inputDef));
+        assertEquals(Facing.EAST, CanvasPanel.labelSideForIo(
+                new PlacedComponent("i2", "input", 0, 0, Facing.WEST), inputDef));
+        assertEquals(Facing.NORTH, CanvasPanel.labelSideForIo(
+                new PlacedComponent("v1", "vcc", 0, 0, Facing.SOUTH), vccDef));
+        assertEquals(Facing.SOUTH, CanvasPanel.labelSideForIo(
+                new PlacedComponent("v2", "vcc", 0, 0, Facing.NORTH), vccDef));
+
+        // Sinks (output) have input pin at -facing, so label goes on facing side:
+        assertEquals(Facing.EAST, CanvasPanel.labelSideForIo(
+                new PlacedComponent("o1", "output", 0, 0, Facing.EAST), outputDef));
+        assertEquals(Facing.WEST, CanvasPanel.labelSideForIo(
+                new PlacedComponent("o2", "output", 0, 0, Facing.WEST), outputDef));
+        assertEquals(Facing.NORTH, CanvasPanel.labelSideForIo(
+                new PlacedComponent("o3", "output", 0, 0, Facing.NORTH), outputDef));
+        assertEquals(Facing.SOUTH, CanvasPanel.labelSideForIo(
+                new PlacedComponent("o4", "output", 0, 0, Facing.SOUTH), outputDef));
+    }
 }

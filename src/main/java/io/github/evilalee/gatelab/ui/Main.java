@@ -58,7 +58,9 @@ import java.awt.Container;
 import java.awt.Cursor;
 import java.awt.Dimension;
 import java.awt.GraphicsEnvironment;
+import java.awt.HeadlessException;
 import java.awt.Insets;
+import java.awt.Toolkit;
 import java.awt.datatransfer.StringSelection;
 import java.awt.datatransfer.Transferable;
 import java.awt.event.InputEvent;
@@ -176,7 +178,9 @@ public final class Main {
                 observeSchematic(frame, canvas, document, schematic));
         EditorContent editorContent = createContent(canvas, waveformPanel);
         frame.setJMenuBar(createMenuBar(
-                frame, canvas, document, editorContent.waveformVisibility()));
+                frame, canvas, document,
+                editorContent.waveformVisibility(),
+                editorContent.resetLayout()));
         frame.setContentPane(editorContent.component());
         frame.setSize(WINDOW_WIDTH, WINDOW_HEIGHT);
         frame.setLocationRelativeTo(null);
@@ -277,21 +281,32 @@ public final class Main {
             editorSplit.revalidate();
             editorSplit.repaint();
         };
-        return new EditorContent(content, waveformVisibility);
+        Runnable resetLayout = () -> {
+            leftColumn.setDividerLocation(480);
+            workspace.setDividerLocation(265);
+            if (editorSplit.getBottomComponent() != null) {
+                editorSplit.setResizeWeight(0.75);
+                editorSplit.setDividerLocation(0.75);
+            }
+            content.revalidate();
+            content.repaint();
+        };
+        return new EditorContent(content, waveformVisibility, resetLayout);
     }
 
     static JMenuBar createMenuBar(CanvasPanel canvas) {
-        return createMenuBar(null, canvas, new DocumentState(), ignored -> { });
+        return createMenuBar(null, canvas, new DocumentState(), ignored -> { }, () -> { });
     }
 
     static JMenuBar createMenuBar(
             JFrame frame, CanvasPanel canvas, DocumentState document) {
-        return createMenuBar(frame, canvas, document, ignored -> { });
+        return createMenuBar(frame, canvas, document, ignored -> { }, () -> { });
     }
 
     private static JMenuBar createMenuBar(
             JFrame frame, CanvasPanel canvas, DocumentState document,
-            Consumer<Boolean> waveformVisibility) {
+            Consumer<Boolean> waveformVisibility,
+            Runnable resetLayout) {
         JMenuBar menuBar = new JMenuBar();
         JMenu file = new JMenu("File");
         file.add(fileItem("New", KeyEvent.VK_N, 0,
@@ -391,26 +406,29 @@ public final class Main {
         circuit.add(editExpressions);
         menuBar.add(circuit);
 
+        int shortcutMask = menuShortcutMask();
         JMenu edit = new JMenu("Edit");
         JMenuItem undo = new JMenuItem("Undo");
-        undo.setAccelerator(KeyStroke.getKeyStroke(
-                KeyEvent.VK_Z, InputEvent.CTRL_DOWN_MASK));
+        undo.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_Z, shortcutMask));
         undo.addActionListener(event -> canvas.undo());
         JMenuItem redo = new JMenuItem("Redo");
-        redo.setAccelerator(KeyStroke.getKeyStroke(
-                KeyEvent.VK_Y, InputEvent.CTRL_DOWN_MASK));
+        redo.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_Y, shortcutMask));
         redo.addActionListener(event -> canvas.redo());
         edit.add(undo);
         edit.add(redo);
         edit.addSeparator();
 
         JMenuItem cut = new JMenuItem("Cut");
+        cut.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_X, shortcutMask));
         cut.addActionListener(event -> canvas.cutSelectionToClipboard());
         JMenuItem copy = new JMenuItem("Copy");
+        copy.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_C, shortcutMask));
         copy.addActionListener(event -> canvas.copySelectionToClipboard());
         JMenuItem paste = new JMenuItem("Paste");
+        paste.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_V, shortcutMask));
         paste.addActionListener(event -> canvas.pasteFromClipboard());
         JMenuItem duplicate = new JMenuItem("Duplicate");
+        duplicate.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_D, shortcutMask));
         duplicate.addActionListener(event -> canvas.duplicateSelection());
         edit.add(cut);
         edit.add(copy);
@@ -447,10 +465,9 @@ public final class Main {
         installClipboardBindings(frame, canvas);
         menuBar.add(edit);
         menuBar.add(createViewMenu(canvas, waveformVisibility));
-        menuBar.add(menuWithDisabledItems("Project", "Project Options..."));
         menuBar.add(createSimulateMenu(canvas, document));
-        menuBar.add(menuWithDisabledItems("Window", "Reset Window Layout"));
-        menuBar.add(menuWithDisabledItems("Help", "User Guide", "About LogicBench"));
+        menuBar.add(createWindowMenu(frame, canvas, resetLayout));
+        menuBar.add(createHelpMenu(frame, canvas));
         return menuBar;
     }
 
@@ -663,19 +680,79 @@ public final class Main {
         error.setSelected(!ignoreMode);
     }
 
+    static int menuShortcutMask() {
+        return menuShortcutMask(
+                System.getProperty("os.name", ""),
+                GraphicsEnvironment.isHeadless());
+    }
+
+    static int menuShortcutMask(String osName, boolean headless) {
+        if (!headless) {
+            try {
+                return Toolkit.getDefaultToolkit().getMenuShortcutKeyMaskEx();
+            } catch (HeadlessException ignored) {
+            }
+        }
+        String normalized = osName == null ? "" : osName.toLowerCase(Locale.ROOT);
+        return normalized.contains("mac") || normalized.contains("darwin")
+                ? InputEvent.META_DOWN_MASK
+                : InputEvent.CTRL_DOWN_MASK;
+    }
+
+    static JMenu createWindowMenu(
+            JFrame frame, CanvasPanel canvas, Runnable resetLayout) {
+        JMenu window = new JMenu("Window");
+        JMenuItem reset = new JMenuItem("Reset Window Layout");
+        reset.addActionListener(event -> {
+            if (resetLayout != null) {
+                resetLayout.run();
+            }
+            if (frame != null) {
+                frame.setSize(WINDOW_WIDTH, WINDOW_HEIGHT);
+                frame.revalidate();
+            }
+            canvas.fitToView();
+            canvas.setStatusMessage("Window layout reset.");
+        });
+        window.add(reset);
+        return window;
+    }
+
+    static JMenu createHelpMenu(JFrame frame, CanvasPanel canvas) {
+        JMenu help = new JMenu("Help");
+        JMenuItem about = new JMenuItem("About LogicBench");
+        about.addActionListener(event -> {
+            String message = formatAboutMessage();
+            canvas.setStatusMessage("LogicBench — Digital logic schematic editor and simulator");
+            if (!GraphicsEnvironment.isHeadless()) {
+                JOptionPane.showMessageDialog(
+                        frame, message, "About LogicBench", JOptionPane.INFORMATION_MESSAGE);
+            }
+        });
+        help.add(about);
+        return help;
+    }
+
+    static String formatAboutMessage() {
+        return "LogicBench" + System.lineSeparator()
+                + "Digital logic schematic editor and simulator" + System.lineSeparator()
+                + "Java " + Runtime.version().feature() + " · Apache License 2.0";
+    }
+
     private static void installUndoRedoBindings(JFrame frame, CanvasPanel canvas) {
         if (frame == null) {
             return;
         }
+        int shortcutMask = menuShortcutMask();
         javax.swing.InputMap input = frame.getRootPane().getInputMap(
                 JComponent.WHEN_IN_FOCUSED_WINDOW);
         javax.swing.ActionMap actions = frame.getRootPane().getActionMap();
         input.put(KeyStroke.getKeyStroke(
-                KeyEvent.VK_Z, InputEvent.CTRL_DOWN_MASK), "logicbench-undo");
+                KeyEvent.VK_Z, shortcutMask), "logicbench-undo");
         input.put(KeyStroke.getKeyStroke(
-                KeyEvent.VK_Y, InputEvent.CTRL_DOWN_MASK), "logicbench-redo");
+                KeyEvent.VK_Y, shortcutMask), "logicbench-redo");
         input.put(KeyStroke.getKeyStroke(
-                KeyEvent.VK_Z, InputEvent.CTRL_DOWN_MASK | InputEvent.SHIFT_DOWN_MASK),
+                KeyEvent.VK_Z, shortcutMask | InputEvent.SHIFT_DOWN_MASK),
                 "logicbench-redo");
         actions.put("logicbench-undo", new AbstractAction() {
             @Override
@@ -716,7 +793,7 @@ public final class Main {
             JFrame frame,
             CanvasPanel canvas,
             Runnable action) {
-        input.put(KeyStroke.getKeyStroke(keyCode, InputEvent.CTRL_DOWN_MASK), actionName);
+        input.put(KeyStroke.getKeyStroke(keyCode, menuShortcutMask()), actionName);
         actions.put(actionName, new AbstractAction() {
             @Override
             public void actionPerformed(java.awt.event.ActionEvent event) {
@@ -748,7 +825,7 @@ public final class Main {
             String label, int keyCode, int modifiers, Runnable action) {
         JMenuItem item = new JMenuItem(label);
         item.setAccelerator(KeyStroke.getKeyStroke(keyCode,
-                InputEvent.CTRL_DOWN_MASK | modifiers));
+                menuShortcutMask() | modifiers));
         item.addActionListener(event -> action.run());
         return item;
     }
@@ -1073,7 +1150,9 @@ public final class Main {
     }
 
     private record EditorContent(
-            Container component, Consumer<Boolean> waveformVisibility) {
+            Container component,
+            Consumer<Boolean> waveformVisibility,
+            Runnable resetLayout) {
     }
 
     static final class DocumentState {
@@ -1095,16 +1174,6 @@ public final class Main {
         boolean isClockRunning() {
             return clockTimer != null && clockTimer.isRunning();
         }
-    }
-
-    private static JMenu menuWithDisabledItems(String title, String... items) {
-        JMenu menu = new JMenu(title);
-        for (String label : items) {
-            JMenuItem item = new JMenuItem(label);
-            item.setEnabled(false);
-            menu.add(item);
-        }
-        return menu;
     }
 
     private static JToolBar createToolbar(

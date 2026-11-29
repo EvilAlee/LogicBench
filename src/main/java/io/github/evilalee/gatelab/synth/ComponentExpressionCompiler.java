@@ -51,13 +51,29 @@ public final class ComponentExpressionCompiler {
             Map<String, String> outputComponentIds,
             boolean hasSequentialInstances,
             boolean hasFeedback,
-            Optional<ExpressionCompiler.Compilation> legacyCompilation) {
+            Optional<ExpressionCompiler.Compilation> legacyCompilation,
+            List<String> reusedOutputNames) {
+        public Compilation(
+                Schematic schematic,
+                Map<String, String> inputComponentIds,
+                Map<String, String> clockComponentIds,
+                Map<String, String> outputComponentIds,
+                boolean hasSequentialInstances,
+                boolean hasFeedback,
+                Optional<ExpressionCompiler.Compilation> legacyCompilation) {
+            this(schematic, inputComponentIds, clockComponentIds, outputComponentIds,
+                    hasSequentialInstances, hasFeedback, legacyCompilation,
+                    legacyCompilation.map(ExpressionCompiler.Compilation::reusedOutputNames)
+                            .orElse(List.of()));
+        }
+
         public Compilation {
             Objects.requireNonNull(schematic, "schematic");
             inputComponentIds = Map.copyOf(Objects.requireNonNull(inputComponentIds));
             clockComponentIds = Map.copyOf(Objects.requireNonNull(clockComponentIds));
             outputComponentIds = Map.copyOf(Objects.requireNonNull(outputComponentIds));
             legacyCompilation = Objects.requireNonNull(legacyCompilation);
+            reusedOutputNames = List.copyOf(Objects.requireNonNull(reusedOutputNames));
         }
 
         public boolean usesBoxedInstances() {
@@ -277,7 +293,28 @@ public final class ComponentExpressionCompiler {
                     });
             return new Compilation(
                     schematic, inputs, clocks, outputComponentIds,
-                    hasSequentialInstances, !feedbackInputs.isEmpty(), Optional.empty());
+                    hasSequentialInstances, !feedbackInputs.isEmpty(), Optional.empty(),
+                    findReusedOutputNames());
+        }
+
+        private List<String> findReusedOutputNames() {
+            List<Statement> statementList = List.copyOf(assignments.values());
+            LinkedHashSet<String> reused = new LinkedHashSet<>();
+            for (int index = 0; index < statementList.size(); index++) {
+                Statement definition = statementList.get(index);
+                if (definition.kind() != AssignmentKind.OUTPUT) {
+                    continue;
+                }
+                for (int referenceIndex = 0; referenceIndex < statementList.size(); referenceIndex++) {
+                    if (referenceIndex != index
+                            && statementList.get(referenceIndex).expression().variables()
+                                    .contains(definition.name())) {
+                        reused.add(definition.name());
+                        break;
+                    }
+                }
+            }
+            return List.copyOf(reused);
         }
 
         private void parseStatements(String source) {

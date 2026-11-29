@@ -330,10 +330,9 @@ public final class ExpressionDialog extends JDialog {
             tableNote.setText(FEEDBACK_PREVIEW_NOTE);
             truthTable.setEnabled(false);
         } else {
-            statusLine.setForeground(labelForeground());
-            statusLine.setText(result.inputs().isEmpty()
-                    ? "Variables: none"
-                    : "Variables: " + String.join(", ", result.inputs()));
+            String reuseHint = outputReuseHint(result.compilation());
+            statusLine.setForeground(reuseHint == null ? labelForeground() : hintForeground());
+            statusLine.setText(formatCombinationalStatus(result.inputs(), reuseHint));
 
             if (!shouldBuildTruthTable(result.inputs().size())) {
                 tableNote.setText("Truth table preview is limited to 10 inputs; "
@@ -464,10 +463,29 @@ public final class ExpressionDialog extends JDialog {
 
     static String outputReuseHint(ExpressionCompiler.Compilation compilation) {
         Objects.requireNonNull(compilation, "compilation");
-        if (compilation.reusedOutputNames().isEmpty()) {
+        return formatOutputReuseHint(compilation.reusedOutputNames());
+    }
+
+    static String outputReuseHint(ComponentExpressionCompiler.Compilation compilation) {
+        Objects.requireNonNull(compilation, "compilation");
+        return formatOutputReuseHint(compilation.reusedOutputNames());
+    }
+
+    static String formatCombinationalStatus(List<String> inputs, String reuseHint) {
+        Objects.requireNonNull(inputs, "inputs");
+        String variables = inputs.isEmpty()
+                ? "Variables: none"
+                : "Variables: " + String.join(", ", inputs);
+        return reuseHint == null || reuseHint.isBlank()
+                ? variables
+                : variables + " — " + reuseHint;
+    }
+
+    private static String formatOutputReuseHint(List<String> reusedOutputNames) {
+        if (reusedOutputNames.isEmpty()) {
             return null;
         }
-        return compilation.reusedOutputNames().getFirst()
+        return reusedOutputNames.getFirst()
                 + " is both an output and used by another line. "
                 + "Use := for an internal signal with no pin.";
     }

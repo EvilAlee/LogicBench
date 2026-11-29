@@ -227,4 +227,53 @@ class MainMenuTest {
         assertFalse(document.isClockRunning());
         assertFalse(ticksEnabled.isSelected());
     }
+
+    @Test
+    void menuShortcutMaskSelectsMetaOnMacAndCtrlElsewhereInHeadlessMode() {
+        assertEquals(java.awt.event.InputEvent.META_DOWN_MASK,
+                Main.menuShortcutMask("Mac OS X", true));
+        assertEquals(java.awt.event.InputEvent.META_DOWN_MASK,
+                Main.menuShortcutMask("Darwin", true));
+        assertEquals(java.awt.event.InputEvent.CTRL_DOWN_MASK,
+                Main.menuShortcutMask("Linux", true));
+        assertEquals(java.awt.event.InputEvent.CTRL_DOWN_MASK,
+                Main.menuShortcutMask("Windows 11", true));
+    }
+
+    @Test
+    void menuBarRemovesDisabledProjectPlaceholderAndEnablesWindowResetAndHelpAbout() {
+        CanvasPanel canvas = new CanvasPanel();
+        List<String> statuses = new ArrayList<>();
+        canvas.setStatusMessageListener(statuses::add);
+        JMenuBar menuBar = Main.createMenuBar(canvas);
+
+        List<String> menuTitles = new ArrayList<>();
+        JMenu windowMenu = null;
+        JMenu helpMenu = null;
+        for (int index = 0; index < menuBar.getMenuCount(); index++) {
+            JMenu menu = menuBar.getMenu(index);
+            if (menu == null) continue;
+            menuTitles.add(menu.getText());
+            if ("Window".equals(menu.getText())) windowMenu = menu;
+            if ("Help".equals(menu.getText())) helpMenu = menu;
+        }
+
+        assertFalse(menuTitles.contains("Project"),
+                "unfinished disabled Project placeholder menu must not appear");
+        assertNotNull(windowMenu);
+        assertNotNull(helpMenu);
+
+        JMenuItem resetLayout = (JMenuItem) windowMenu.getMenuComponent(0);
+        assertEquals("Reset Window Layout", resetLayout.getText());
+        assertTrue(resetLayout.isEnabled());
+        resetLayout.doClick();
+        assertEquals("Window layout reset.", statuses.getLast());
+
+        JMenuItem about = (JMenuItem) helpMenu.getMenuComponent(0);
+        assertEquals("About LogicBench", about.getText());
+        assertTrue(about.isEnabled());
+        assertTrue(Main.formatAboutMessage().contains("LogicBench"));
+        about.doClick();
+        assertTrue(statuses.getLast().contains("LogicBench"));
+    }
 }

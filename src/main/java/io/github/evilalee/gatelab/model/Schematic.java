@@ -474,23 +474,41 @@ public final class Schematic {
     }
 
     /**
-     * Updates a component's visible label without changing its geometry or pins.
+     * Updates a component's or component instance's visible label without changing geometry or pins.
      *
-     * @return true when the component exists and the request was accepted
+     * @return true when the target exists and the request was accepted
      */
     public boolean setLabel(String id, String label) {
+        Objects.requireNonNull(id, "id");
         Objects.requireNonNull(label, "label");
-        int index = indexOf(id);
-        PlacedComponent current = components.get(index);
         String normalized = label.isBlank() ? "" : label.trim();
-        if (current.label().equals(normalized)) {
-            return true;
+        for (int index = 0; index < components.size(); index++) {
+            PlacedComponent current = components.get(index);
+            if (current.id().equals(id)) {
+                if (current.label().equals(normalized)) {
+                    return true;
+                }
+                components.set(index, new PlacedComponent(
+                        current.id(), current.typeId(), current.x(), current.y(),
+                        current.facing(), current.attributes(), normalized));
+                notifyChanged();
+                return true;
+            }
         }
-        components.set(index, new PlacedComponent(
-                current.id(), current.typeId(), current.x(), current.y(),
-                current.facing(), current.attributes(), normalized));
-        notifyChanged();
-        return true;
+        for (int index = 0; index < componentInstances.size(); index++) {
+            ComponentInstance current = componentInstances.get(index);
+            if (current.id().equals(id)) {
+                if (current.label().equals(normalized)) {
+                    return true;
+                }
+                componentInstances.set(index, new ComponentInstance(
+                        current.definitionName(), current.definitionHash(), current.id(),
+                        normalized, current.x(), current.y(), current.rotation()));
+                notifyChanged();
+                return true;
+            }
+        }
+        throw new IllegalArgumentException("unknown component id: " + id);
     }
 
     /**
@@ -1238,15 +1256,12 @@ public final class Schematic {
     }
 
 
-    /** Adds a geometric wire, ignoring exact duplicates. */
+    /**
+     * Adds a geometric wire, ignoring duplicates/subsegments and coalescing overlapping
+     * collinear segments so straight wires do not accumulate phantom junction nodes.
+     */
     public boolean addWire(WireSegment wire) {
-        Objects.requireNonNull(wire, "wire");
-        if (wires.contains(wire)) {
-            return false;
-        }
-        wires.add(wire);
-        notifyChanged();
-        return true;
+        return insertWire(wire, false);
     }
 
     /** Adds a wire from coordinates; a zero-length gesture is a no-op. */
@@ -1255,6 +1270,83 @@ public final class Schematic {
             return false;
         }
         return addWire(new WireSegment(x1, y1, x2, y2));
+    }
+
+    /**
+     * Adds a geometric wire and coalesces both overlapping and abutting collinear segments
+     * into a single continuous segment.
+     */
+    public boolean addCoalescedWire(WireSegment wire) {
+        return insertWire(wire, true);
+    }
+
+    /** Adds a coalesced wire from coordinates; a zero-length gesture is a no-op. */
+    public boolean addCoalescedWire(int x1, int y1, int x2, int y2) {
+        if (x1 == x2 && y1 == y2) {
+            return false;
+        }
+        return addCoalescedWire(new WireSegment(x1, y1, x2, y2));
+    }
+
+    private boolean insertWire(WireSegment wire, boolean mergeAbutting) {
+        Objects.requireNonNull(wire, "wire");
+        boolean horizontal = wire.isHorizontal();
+        int fixedCoord = horizontal ? wire.y1() : wire.x1();
+        int mergedMin = horizontal ? wire.x1() : wire.y1();
+        int mergedMax = horizontal ? wire.x2() : wire.y2();
+
+        for (WireSegment existing : wires) {
+            if (existing.isHorizontal() != horizontal) {
+                continue;
+            }
+            int existingFixed = horizontal ? existing.y1() : existing.x1();
+            if (existingFixed != fixedCoord) {
+                continue;
+            }
+            int existingMin = horizontal ? existing.x1() : existing.y1();
+            int existingMax = horizontal ? existing.x2() : existing.y2();
+            if (existingMin <= mergedMin && mergedMax <= existingMax) {
+                return false;
+            }
+        }
+
+        List<WireSegment> absorbed = new ArrayList<>();
+        boolean expanded;
+        do {
+            expanded = false;
+            for (WireSegment existing : wires) {
+                if (absorbed.contains(existing) || existing.isHorizontal() != horizontal) {
+                    continue;
+                }
+                int existingFixed = horizontal ? existing.y1() : existing.x1();
+                if (existingFixed != fixedCoord) {
+                    continue;
+                }
+                int existingMin = horizontal ? existing.x1() : existing.y1();
+                int existingMax = horizontal ? existing.x2() : existing.y2();
+                int overlapStart = Math.max(mergedMin, existingMin);
+                int overlapEnd = Math.min(mergedMax, existingMax);
+                boolean joins = mergeAbutting
+                        ? overlapStart <= overlapEnd
+                        : overlapStart < overlapEnd;
+                if (joins) {
+                    mergedMin = Math.min(mergedMin, existingMin);
+                    mergedMax = Math.max(mergedMax, existingMax);
+                    absorbed.add(existing);
+                    expanded = true;
+                }
+            }
+        } while (expanded);
+
+        if (!absorbed.isEmpty()) {
+            wires.removeAll(absorbed);
+        }
+        WireSegment coalesced = horizontal
+                ? new WireSegment(mergedMin, fixedCoord, mergedMax, fixedCoord)
+                : new WireSegment(fixedCoord, mergedMin, fixedCoord, mergedMax);
+        wires.add(coalesced);
+        notifyChanged();
+        return true;
     }
 
     /** Removes a geometric wire; returns false when it is not present. */
@@ -1397,14 +1489,31 @@ public final class Schematic {
             return false;
         }
 
-        Set<String> gateIds = components.stream()
+        Set<String> sinkComponentIds = components.stream()
                 .filter(component -> !component.typeId().equals("input")
                         && !component.typeId().equals("output")
-                        && !component.typeId().equals("constant"))
+                        && !component.typeId().equals("clock")
+                        && !component.typeId().equals("constant")
+                        && !component.typeId().equals("vcc")
+                        && !component.typeId().equals("gnd"))
                 .map(PlacedComponent::id)
                 .collect(java.util.stream.Collectors.toSet());
-        return outputNet.pins().stream().anyMatch(pin ->
-                gateIds.contains(pin.componentId()) && pin.pinId().startsWith("in"));
+        Map<String, ComponentInstance> instancesById = new HashMap<>();
+        for (ComponentInstance instance : componentInstances) {
+            instancesById.put(instance.id(), instance);
+        }
+        return outputNet.pins().stream().anyMatch(pin -> {
+            if (sinkComponentIds.contains(pin.componentId()) && pin.pinId().startsWith("in")) {
+                return true;
+            }
+            ComponentInstance instance = instancesById.get(pin.componentId());
+            if (instance == null) {
+                return false;
+            }
+            return componentDefinitionFor(instance).ports().stream()
+                    .anyMatch(port -> port.name().equals(pin.pinId())
+                            && port.direction() == ComponentDefinition.Direction.IN);
+        });
     }
 
     private PlacedComponent requireInput(String id) {

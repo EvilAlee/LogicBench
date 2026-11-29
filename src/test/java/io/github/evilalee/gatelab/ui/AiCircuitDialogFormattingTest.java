@@ -9,6 +9,7 @@ import javax.swing.JCheckBox;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -54,5 +55,28 @@ class AiCircuitDialogFormattingTest {
     void rejectsNonPositiveWrapWidths() {
         assertThrows(IllegalArgumentException.class,
                 () -> AiCircuitDialog.wrapExpressionLines("A = B", 0));
+    }
+
+    @Test
+    void dialogFormattingSurfacesMalformedSettingsWarningInStatusAndSetupHelp(
+            @org.junit.jupiter.api.io.TempDir java.nio.file.Path tempDir) throws Exception {
+        java.nio.file.Files.writeString(tempDir.resolve("ai.json"), "{broken-secret-value");
+        var brokenNoKey = io.github.evilalee.gatelab.ai.AiConfig.load(
+                java.util.Map.of(), tempDir, io.github.evilalee.gatelab.ai.AiConfig.DEFAULT_BASE_URL);
+
+        String status = AiCircuitDialog.formatKeyStatusText(brokenNoKey);
+        String help = AiCircuitDialog.formatSetupHelpText(brokenNoKey, false);
+        assertTrue(status.contains("invalid ai.json"));
+        assertTrue(help.contains("Syntax error in AI settings file"));
+        assertFalse(help.contains("broken-secret-value"));
+
+        var brokenWithEnvKey = io.github.evilalee.gatelab.ai.AiConfig.load(
+                java.util.Map.of("GEMINI_API_KEY", "env-key-123"),
+                tempDir,
+                io.github.evilalee.gatelab.ai.AiConfig.DEFAULT_BASE_URL);
+        assertTrue(AiCircuitDialog.formatKeyStatusText(brokenWithEnvKey)
+                .contains("ai.json has syntax errors"));
+        assertTrue(AiCircuitDialog.formatSetupHelpText(brokenWithEnvKey, false)
+                .contains("Syntax error in AI settings file"));
     }
 }

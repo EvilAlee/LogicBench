@@ -36,6 +36,7 @@ public final class WaveformPanel extends JPanel {
     private static final int LABEL_TRACE_GAP = 14;
     private static final int RIGHT_PADDING = 12;
     private static final int MIN_CANVAS_WIDTH = 480;
+    private static final int MIN_TRACE_WIDTH = MIN_CANVAS_WIDTH - MIN_LABEL_WIDTH;
     private static final int MIN_CANVAS_HEIGHT = 84;
 
     private static final BasicStroke SOLID_STROKE = new BasicStroke(1.5f);
@@ -44,6 +45,7 @@ public final class WaveformPanel extends JPanel {
                     10.0f, new float[]{3.0f, 3.0f}, 0.0f);
 
     private final SignalRecorder recorder;
+    private final SignalLabelHeader rowHeader;
     private final WaveformCanvas canvas;
     private final JScrollPane scrollPane;
 
@@ -52,12 +54,18 @@ public final class WaveformPanel extends JPanel {
         setLayout(new java.awt.BorderLayout());
         setOpaque(true);
 
+        Color background = themeColor("Panel.background", Color.WHITE);
+        rowHeader = new SignalLabelHeader();
         canvas = new WaveformCanvas();
         scrollPane = new JScrollPane(
                 canvas,
                 JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED,
                 JScrollPane.HORIZONTAL_SCROLLBAR_AS_NEEDED);
-        scrollPane.getViewport().setBackground(themeColor("Panel.background", Color.WHITE));
+        scrollPane.setRowHeaderView(rowHeader);
+        scrollPane.getViewport().setBackground(background);
+        if (scrollPane.getRowHeader() != null) {
+            scrollPane.getRowHeader().setBackground(background);
+        }
         add(scrollPane, java.awt.BorderLayout.CENTER);
         refresh();
     }
@@ -67,16 +75,89 @@ public final class WaveformPanel extends JPanel {
      * The recorder itself is never changed by this method.
      */
     public void refresh() {
+        rowHeader.revalidate();
         canvas.revalidate();
         scrollPane.revalidate();
         revalidate();
+        rowHeader.repaint();
         repaint();
         SwingUtilities.invokeLater(this::scrollToLatestSample);
+    }
+
+    JScrollPane scrollPane() {
+        return scrollPane;
+    }
+
+    javax.swing.JComponent rowHeaderComponent() {
+        return rowHeader;
+    }
+
+    void scrollToLatestSampleNow() {
+        scrollToLatestSample();
     }
 
     private void scrollToLatestSample() {
         JScrollBar horizontal = scrollPane.getHorizontalScrollBar();
         horizontal.setValue(horizontal.getMaximum() - horizontal.getVisibleAmount());
+    }
+
+    private Font resolveLabelFont(JPanel component) {
+        Font font = component.getFont();
+        if (font == null) {
+            font = UIManager.getFont("Label.font");
+        }
+        return font == null ? new Font(Font.DIALOG, Font.PLAIN, 12) : font;
+    }
+
+    private final class SignalLabelHeader extends JPanel {
+        private SignalLabelHeader() {
+            setOpaque(true);
+            setBackground(themeColor("Panel.background", Color.WHITE));
+        }
+
+        @Override
+        public Dimension getPreferredSize() {
+            FontMetrics metrics = getFontMetrics(resolveLabelFont(this));
+            int width = MIN_LABEL_WIDTH;
+            java.util.List<String> labels = recorder.labels();
+            for (String label : labels) {
+                width = Math.max(width, metrics.stringWidth(label));
+            }
+            int headerWidth = width + LABEL_LEFT * 2 + 4;
+            int height = Math.max(MIN_CANVAS_HEIGHT, labels.size() * ROW_HEIGHT);
+            return new Dimension(headerWidth, height);
+        }
+
+        @Override
+        protected void paintComponent(Graphics graphics) {
+            super.paintComponent(graphics);
+            Graphics2D g2 = (Graphics2D) graphics.create();
+            try {
+                g2.setColor(themeColor("Panel.background", Color.WHITE));
+                g2.fillRect(0, 0, getWidth(), getHeight());
+
+                java.util.List<String> labels = recorder.labels();
+                g2.setFont(resolveLabelFont(this));
+                Color foreground = themeColor("Label.foreground", Color.DARK_GRAY);
+                Color separator = separatorColor();
+                for (int row = 0; row < labels.size(); row++) {
+                    int rowTop = row * ROW_HEIGHT;
+                    g2.setColor(foreground);
+                    g2.drawString(labels.get(row), LABEL_LEFT, rowTop + 18);
+                    if (row + 1 < labels.size()) {
+                        g2.setColor(separator);
+                        g2.drawLine(0, rowTop + ROW_HEIGHT - 1,
+                                getWidth(), rowTop + ROW_HEIGHT - 1);
+                    }
+                }
+                if (getWidth() > 0) {
+                    g2.setColor(separator);
+                    g2.drawLine(getWidth() - 1, 0, getWidth() - 1, getHeight());
+                }
+            } finally {
+                g2.dispose();
+            }
+        }
     }
 
     private final class WaveformCanvas extends JPanel implements Scrollable {
@@ -89,28 +170,11 @@ public final class WaveformPanel extends JPanel {
         public Dimension getPreferredSize() {
             int signalCount = recorder.labels().size();
             int sampleCount = recorder.sampleCount();
-            int labelWidth = labelColumnWidth();
             int traceWidth = Math.max(1, sampleCount) * SAMPLE_WIDTH;
-            int width = Math.max(MIN_CANVAS_WIDTH,
-                    labelWidth + LABEL_TRACE_GAP + traceWidth + RIGHT_PADDING);
+            int width = Math.max(MIN_TRACE_WIDTH,
+                    LABEL_TRACE_GAP + traceWidth + RIGHT_PADDING);
             int height = Math.max(MIN_CANVAS_HEIGHT, signalCount * ROW_HEIGHT);
             return new Dimension(width, height);
-        }
-
-        private int labelColumnWidth() {
-            Font font = getFont();
-            if (font == null) {
-                font = UIManager.getFont("Label.font");
-            }
-            if (font == null) {
-                font = new Font(Font.DIALOG, Font.PLAIN, 12);
-            }
-            FontMetrics metrics = getFontMetrics(font);
-            int width = MIN_LABEL_WIDTH;
-            for (String label : recorder.labels()) {
-                width = Math.max(width, metrics.stringWidth(label));
-            }
-            return width + LABEL_LEFT * 2;
         }
 
         @Override
@@ -126,21 +190,13 @@ public final class WaveformPanel extends JPanel {
                 int sampleCount = recorder.sampleCount();
                 int traceRight = getWidth() - RIGHT_PADDING;
 
-                Font paintFont = getFont();
-                if (paintFont == null) {
-                    paintFont = UIManager.getFont("Label.font");
-                }
-                if (paintFont == null) {
-                    paintFont = new Font(Font.DIALOG, Font.PLAIN, 12);
-                }
-                g2.setFont(paintFont);
-                g2.setColor(themeColor("Label.foreground", Color.DARK_GRAY));
+                g2.setFont(resolveLabelFont(this));
+                Color foreground = themeColor("Label.foreground", Color.DARK_GRAY);
+                g2.setColor(foreground);
 
                 for (int row = 0; row < labels.size(); row++) {
                     int rowTop = row * ROW_HEIGHT;
                     String label = labels.get(row);
-                    g2.drawString(label, LABEL_LEFT, rowTop + 18);
-
                     if (sampleCount > 0) {
                         paintTrace(g2, label, rowTop, sampleCount, traceRight);
                     }
@@ -150,7 +206,7 @@ public final class WaveformPanel extends JPanel {
                         g2.setColor(separatorColor());
                         g2.drawLine(0, rowTop + ROW_HEIGHT - 1,
                                 getWidth(), rowTop + ROW_HEIGHT - 1);
-                        g2.setColor(themeColor("Label.foreground", Color.DARK_GRAY));
+                        g2.setColor(foreground);
                     }
                 }
             } finally {

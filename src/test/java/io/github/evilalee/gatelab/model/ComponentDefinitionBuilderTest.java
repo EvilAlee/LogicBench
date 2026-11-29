@@ -62,6 +62,33 @@ class ComponentDefinitionBuilderTest {
     }
 
     @Test
+    void multiOutputDefinitionLeavesPrimaryOutputNullUnlessExplicitlySpecified() {
+        Schematic source = new Schematic(GATES);
+        source.add(new PlacedComponent("in-a", "input", 100, 100, Facing.EAST, Map.of(), "A"));
+        source.add(new PlacedComponent("in-b", "input", 100, 160, Facing.EAST, Map.of(), "B"));
+        source.add(new PlacedComponent("out-s", "output", 400, 100, Facing.EAST, Map.of(), "S"));
+        source.add(new PlacedComponent("out-cout", "output", 400, 160, Facing.EAST, Map.of(), "COUT"));
+
+        List<ComponentDefinitionBuilder.PortSelection> selections = List.of(
+                new ComponentDefinitionBuilder.PortSelection("in-a", true, "A"),
+                new ComponentDefinitionBuilder.PortSelection("in-b", true, "B"),
+                new ComponentDefinitionBuilder.PortSelection("out-s", true, "S"),
+                new ComponentDefinitionBuilder.PortSelection("out-cout", true, "COUT"));
+
+        ComponentDefinition defaulted = ComponentDefinitionBuilder.create(
+                "CustomHA", "Half adder", "Arithmetic", selections, source);
+        assertNull(defaulted.primaryOutput(),
+                "multi-output user components must leave primaryOutput null so expressions require .PORT");
+
+        ComponentDefinition explicit = ComponentDefinitionBuilder.create(
+                "CustomHAExplicit", "Half adder explicit", "Arithmetic", selections, "S", source);
+        assertEquals("S", explicit.primaryOutput());
+
+        assertThrows(IllegalArgumentException.class, () -> ComponentDefinitionBuilder.create(
+                "CustomHABadPrimary", "Bad primary", "Arithmetic", selections, "NONEXISTENT", source));
+    }
+
+    @Test
     void validatesDefinitionAndPortIdentifiersAndDuplicateNames() {
         Schematic source = simplePortCircuit();
         List<ComponentDefinitionBuilder.PortSelection> valid = List.of(
