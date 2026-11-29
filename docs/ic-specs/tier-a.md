@@ -447,3 +447,52 @@ TI page-1 note states that A1, B1, A2, B2, C0 determine Σ1, Σ2 and internal ca
 **Second-source cross-check:** Philips/NXP [74HC283](https://media.digikey.com/pdf/Data%20Sheets/NXP%20PDFs/74HC283.pdf), Rev.03 (11 November 2004), pin configuration page 4 and function table page 5, confirms corresponding physical pin numbers with synonymous names (S2/S1/S4/S3 for TI Σ2/Σ1/Σ4/Σ3; CIN/COUT for C0/C4), the carry-in/sum/carry-out equation, and active-HIGH/active-LOW examples. It lists the N/DIP16 variant. **Not single-source.**
 
 **Implementation:** the five output expressions are the four full-adder sum bits and carry C4, built from propagate/carry equations starting at C0. The input/output port names preserve TI's Greek Σ labels and pin numbers. The simulation regression exercises all 16 TI low-bit A1/B1/A2/B2 combinations with both C0 values (as part of the exhaustive sweep) and compares all 512 combinations of A[4:1], B[4:1], and C0 with the integer-addition reference.
+
+## 7485 — TI audit complete; implementation pending
+
+**TI source:** [SN7485 / SN74LS85 four-bit magnitude comparator](https://www.ti.com/lit/ds/symlink/sn74ls85.pdf), SDLS123 (March 1974, revised March 1988), page 1 (PDF page 1): DIP16 top-view pin configuration and complete function table. The drawing identifies SN7485 as N package and SN74LS85 as D or N; library uses **DIP16 (N)**.
+
+**DIP16 N top-view pin table (TI page 1):**
+
+| Pin | TI signal | Direction | Model port |
+|---:|---|---|---|
+| 1 | B3 | IN | B3 |
+| 2 | A < B input | IN, cascade | A_LT_B_IN |
+| 3 | A = B input | IN, cascade | A_EQ_B_IN |
+| 4 | A > B input | IN, cascade | A_GT_B_IN |
+| 5 | A > B output | OUT | A_GT_B_OUT |
+| 6 | A = B output | OUT | A_EQ_B_OUT |
+| 7 | A < B output | OUT | A_LT_B_OUT |
+| 8 | GND | IN | GND |
+| 9 | B0 | IN | B0 |
+| 10 | A0 | IN | A0 |
+| 11 | B1 | IN | B1 |
+| 12 | A1 | IN | A1 |
+| 13 | A2 | IN | A2 |
+| 14 | B2 | IN | B2 |
+| 15 | A3 | IN | A3 |
+| 16 | VCC | IN | VCC |
+
+The _IN and _OUT suffixes distinguish the three cascade inputs from the same-named comparator outputs in the component model; the datasheet pins remain the authority for their physical positions.
+
+**TI function table (page 1):** output columns are A > B, A < B, A = B. H=HIGH, L=LOW, X=irrelevant. Rows are transcribed in significance order, most-significant bit A3/B3 first.
+
+| Comparing inputs | Cascade A>B, A<B, A=B | Outputs A>B, A<B, A=B |
+|---|---|---|
+| A3 > B3 | X X X | H L L |
+| A3 < B3 | X X X | L H L |
+| A3 = B3, A2 > B2 | X X X | H L L |
+| A3 = B3, A2 < B2 | X X X | L H L |
+| A3 = B3, A2 = B2, A1 > B1 | X X X | H L L |
+| A3 = B3, A2 = B2, A1 < B1 | X X X | L H L |
+| A3 = B3, A2 = B2, A1 = B1, A0 > B0 | X X X | H L L |
+| A3 = B3, A2 = B2, A1 = B1, A0 < B0 | X X X | L H L |
+| A3 = B3, A2 = B2, A1 = B1, A0 = B0 | H L L | H L L |
+| A3 = B3, A2 = B2, A1 = B1, A0 = B0 | L H L | L H L |
+| A3 = B3, A2 = B2, A1 = B1, A0 = B0 | X X H | L L H |
+| A3 = B3, A2 = B2, A1 = B1, A0 = B0 | H H L | L L L |
+| A3 = B3, A2 = B2, A1 = B1, A0 = B0 | L L L | H H L |
+
+TI's page-1 description says lower-significance comparator stages connect their A>B, A<B and A=B outputs to the corresponding cascade inputs of the next, more-significant stage; the least-significant stage uses a high level at its A=B input. This is why the model must preserve the cascade rows (including the two invalid-input combinations), rather than just comparing two unsigned four-bit integers.
+
+**Regression plan:** test every pair A,B in 0..15 with all eight possible three-bit cascade-input states (2,048 vectors), comparing against a reference model: unequal A/B wins regardless of cascade values; for A=B, EQ-in=H produces EQ-out, GT-in=H with LT-in=L produces GT-out, LT-in=H with GT-in=L produces LT-out, all three cascade inputs LOW produces both GT and LT HIGH, and the remaining (H,H,L) case produces all LOW. This exhausts all table X cases and all cascade combinations.
