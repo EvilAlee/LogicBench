@@ -67,7 +67,7 @@ class AiCircuitDialogFormattingTest {
         String status = AiCircuitDialog.formatKeyStatusText(brokenNoKey);
         String help = AiCircuitDialog.formatSetupHelpText(brokenNoKey, false);
         assertTrue(status.contains("invalid ai.json"));
-        assertTrue(help.contains("Syntax error in AI settings file"));
+        assertTrue(help.contains("Malformed ai.json"));
         assertFalse(help.contains("broken-secret-value"));
 
         var brokenWithEnvKey = io.github.evilalee.gatelab.ai.AiConfig.load(
@@ -77,6 +77,6 @@ class AiCircuitDialogFormattingTest {
         assertTrue(AiCircuitDialog.formatKeyStatusText(brokenWithEnvKey)
                 .contains("ai.json has syntax errors"));
         assertTrue(AiCircuitDialog.formatSetupHelpText(brokenWithEnvKey, false)
-                .contains("Syntax error in AI settings file"));
+                .contains("Malformed ai.json"));
     }
 }

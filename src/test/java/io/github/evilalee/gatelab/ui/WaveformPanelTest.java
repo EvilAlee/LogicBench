@@ -48,6 +48,8 @@ class WaveformPanelTest {
         for (int index = 0; index < 80; index++) {
             recorder.record(Map.of(
                     "CLK", index % 2 == 0 ? Value.ONE : Value.ZERO,
+                    "D0", Value.ONE,
+                    "D1", Value.ZERO,
                     "DOUT", Value.ZERO));
         }
 
@@ -63,7 +65,9 @@ class WaveformPanelTest {
         assertNotNull(panel.scrollPane().getRowHeader(),
                 "scroll pane must install a fixed rowHeader viewport for signal names");
         assertSame(panel.rowHeaderComponent(), panel.scrollPane().getRowHeader().getView());
-        assertEquals(2 * WaveformPanel.ROW_HEIGHT,
+        assertEquals(4 * WaveformPanel.ROW_HEIGHT,
+                panel.rowHeaderComponent().getPreferredSize().height);
+        assertEquals(panel.scrollPane().getViewport().getView().getPreferredSize().height,
                 panel.rowHeaderComponent().getPreferredSize().height);
         assertTrue(panel.scrollPane().getViewport().getViewPosition().x > 0,
                 "trace viewport must scroll horizontally to follow the latest sample");

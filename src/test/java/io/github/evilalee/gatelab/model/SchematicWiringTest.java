@@ -134,7 +134,7 @@ class SchematicWiringTest {
                 .findFirst().orElseThrow();
         PlacedComponent seg7 = displaySchematic.add("seg7", 240, 120, Facing.EAST);
         Connectivity.PinPosition segA = displaySchematic.pinPositions().stream()
-                .filter(pin -> pin.componentId().equals(seg7.id()) && pin.pinId().equals("a"))
+                .filter(pin -> pin.componentId().equals(seg7.id()) && pin.pinId().equals("in0"))
                 .findFirst().orElseThrow();
         displaySchematic.addWire(outForDisplayPin.x(), outForDisplayPin.y(), segA.x(), outForDisplayPin.y());
         if (outForDisplayPin.y() != segA.y()) {

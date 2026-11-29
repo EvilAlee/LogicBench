@@ -25,19 +25,3 @@ jobs:
         run: ./gradlew --no-daemon test
       - name: Run slow differential and large-input tests
         run: ./gradlew --no-daemon slowTest
-      - name: Surface JUnit failures as annotations
-        if: failure()
-        run: |
-          python3 - <<'PY'
-          import glob, xml.etree.ElementTree as ET
-          for path in sorted(glob.glob("build/test-results/**/*.xml", recursive=True)):
-              root = ET.parse(path).getroot()
-              for tc in root.findall("testcase"):
-                  for tag in ("failure", "error"):
-                      for el in tc.findall(tag):
-                          msg = (el.get("message") or (el.text or "")).splitlines()[0] if (el.get("message") or el.text) else tag
-                          body = (el.text or "").strip().splitlines()[:6]
-                          detail = " | ".join(body).replace("%", "%25").replace("\r", "").replace("\n", " ")
-                          print(f"::error title={tc.get('classname')}.{tc.get('name')}::{msg} -- {detail[:500]}")
-          PY
-
