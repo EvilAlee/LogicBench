@@ -73,14 +73,14 @@ class CanvasPanelAttributeTest {
         assertEquals("FA", state.title());
         assertEquals(List.of("Component", "Instance ID", "Package", "Ports", "Facing", "Name"),
                 state.rows().stream().map(CanvasPanel.AttributeRow::label).toList());
-        assertFalse(state.rows().get(0).editable());
-        assertFalse(state.rows().get(1).editable());
-        assertFalse(state.rows().get(2).editable());
-        assertFalse(state.rows().get(3).editable());
-        assertTrue(state.rows().get(4).editable());
-        assertTrue(state.rows().get(5).editable());
-        assertEquals(instance.id(), state.rows().get(1).textValue());
-        assertTrue(state.rows().get(3).textValue().contains(
+        assertTrue(state.rows().get(0).options().isEmpty());
+        assertTrue(state.rows().get(1).options().isEmpty());
+        assertTrue(state.rows().get(2).options().isEmpty());
+        assertTrue(state.rows().get(3).options().isEmpty());
+        assertFalse(state.rows().get(4).options().isEmpty());
+        assertEquals("name", state.rows().get(5).key());
+        assertEquals(instance.id(), state.rows().get(1).selected().value());
+        assertTrue(state.rows().get(3).selected().value().contains(
                 fa.inputPorts().size() + " in"));
 
         assertTrue(canvas.setSelectedAttribute("facing", "SOUTH"));

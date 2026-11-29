@@ -333,9 +333,9 @@ class SchematicClipboardTest {
                         .orElseThrow(),
                 DEFINITIONS, library).orElseThrow();
         SchematicClipboard.PasteResult pasted = SchematicClipboard.paste(
-                schematic, payload, library, null, 20, 20).orElseThrow();
+                schematic, payload, null, null, 20, 20).orElseThrow();
         ComponentInstance copy = schematic.componentInstances().stream()
-                .filter(candidate -> pasted.instanceIds().contains(candidate.id()))
+                .filter(candidate -> pasted.componentIds().contains(candidate.id()))
                 .findFirst().orElseThrow();
 
         GateGeometry.Bounds originalBounds = original.bounds(fa);
@@ -368,14 +368,14 @@ class SchematicClipboardTest {
         PlacedComponent display = target.add("seg7", 200, 120, Facing.EAST);
 
         SchematicClipboard.PasteResult pasted = SchematicClipboard.paste(
-                target, payload, library, null, 20, 20).orElseThrow();
+                target, payload, null, null, 20, 20).orElseThrow();
         ComponentInstance placedInstance = target.componentInstances().stream()
-                .filter(candidate -> pasted.instanceIds().contains(candidate.id()))
+                .filter(candidate -> pasted.componentIds().contains(candidate.id()))
                 .findFirst().orElseThrow();
 
         GateGeometry.Bounds instanceBounds = placedInstance.bounds(fa);
         for (PlacedComponent existing : List.of(gate, display)) {
-            GateDef def = target.definition(existing.typeId());
+            GateDef def = target.definitionFor(existing);
             GateGeometry.Bounds raw = GateGeometry.bounds(def, existing.facing());
             GateGeometry.Bounds existingBounds = new GateGeometry.Bounds(
                     existing.x() + raw.x(), existing.y() + raw.y(), raw.width(), raw.height());
