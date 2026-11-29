@@ -1,13 +1,7 @@
 package io.github.evilalee.gatelab.ui;
 
-import io.github.evilalee.gatelab.io.GateLibrary;
-import io.github.evilalee.gatelab.model.Facing;
-import io.github.evilalee.gatelab.model.PlacedComponent;
-import io.github.evilalee.gatelab.model.Schematic;
 import io.github.evilalee.gatelab.model.Value;
-import io.github.evilalee.gatelab.sim.SchematicCompiler;
 import io.github.evilalee.gatelab.sim.SignalRecorder;
-import io.github.evilalee.gatelab.sim.SimulationResult;
 import org.junit.jupiter.api.Test;
 
 import java.awt.Graphics2D;
@@ -50,20 +44,14 @@ class WaveformPanelTest {
 
     @Test
     void signalLabelsArePinnedInScrollPaneRowHeaderAndSynchronizedWithWaveformRows() {
-        Schematic schematic = new Schematic(GateLibrary.load().all());
-        PlacedComponent clk = schematic.add("clock", 100, 100, Facing.EAST);
-        schematic.setLabel(clk.id(), "CLK");
-        PlacedComponent out = schematic.add("output", 240, 100, Facing.EAST);
-        schematic.setLabel(out.id(), "DOUT");
-
-        SignalRecorder recorder = new SignalRecorder(128);
-        SimulationResult sim = SchematicCompiler.evaluate(
-                schematic, Map.of(clk.id(), Value.ONE));
+        SignalRecorder recorder = new SignalRecorder();
         for (int index = 0; index < 80; index++) {
-            recorder.record(schematic, sim);
+            recorder.record(Map.of(
+                    "CLK", index % 2 == 0 ? Value.ONE : Value.ZERO,
+                    "DOUT", Value.ZERO));
         }
 
-        WaveformPanel panel = new WaveformPanel(recorder, schematic::get);
+        WaveformPanel panel = new WaveformPanel(recorder);
         panel.setBounds(0, 0, 320, 140);
         panel.doLayout();
         panel.scrollPane().setBounds(0, 0, 320, 140);

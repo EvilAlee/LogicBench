@@ -65,8 +65,8 @@ class CanvasPanelAttributeTest {
     @Test
     void selectedComponentInstanceExposesReadOnlyMetadataAndUndoableFacingAndLabelEdits() {
         CanvasPanel canvas = new CanvasPanel();
-        var fa = canvas.componentLibrary().definition("FA").orElseThrow();
-        canvas.placeComponentFromDrop("FA", new Point(160, 140));
+        var fa = canvas.componentLibrary().get("FA");
+        canvas.placeFromDrop("component:FA", new Point(160, 140));
 
         var instance = canvas.schematic().componentInstances().getFirst();
         CanvasPanel.AttributePanelState state = canvas.attributePanelState();
@@ -81,12 +81,12 @@ class CanvasPanelAttributeTest {
         assertTrue(state.rows().get(5).editable());
         assertEquals(instance.id(), state.rows().get(1).textValue());
         assertTrue(state.rows().get(3).textValue().contains(
-                fa.inputs().size() + " in"));
+                fa.inputPorts().size() + " in"));
 
         assertTrue(canvas.setSelectedAttribute("facing", "SOUTH"));
         assertEquals(Facing.SOUTH,
-                canvas.schematic().componentInstances().getFirst().facing());
-        assertTrue(canvas.setSelectedComponentName("ADDER_0"));
+                canvas.schematic().componentInstances().getFirst().rotation());
+        assertTrue(canvas.setSelectedAttribute("name", "ADDER_0"));
         assertEquals("ADDER_0",
                 canvas.schematic().componentInstances().getFirst().label());
 
@@ -94,7 +94,7 @@ class CanvasPanelAttributeTest {
         assertEquals("", canvas.schematic().componentInstances().getFirst().label());
         assertTrue(canvas.undo());
         assertEquals(Facing.EAST,
-                canvas.schematic().componentInstances().getFirst().facing());
+                canvas.schematic().componentInstances().getFirst().rotation());
     }
 
     @Test

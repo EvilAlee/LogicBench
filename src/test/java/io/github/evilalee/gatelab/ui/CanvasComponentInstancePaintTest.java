@@ -49,12 +49,14 @@ class CanvasComponentInstancePaintTest {
     void unconnectedComponentInstanceInputPinsRequireUndefinedWarningDotsAndPaintCleanly() {
         CanvasPanel panel = new CanvasPanel();
         panel.setSize(420, 320);
-        var fa = panel.componentLibrary().definition("FA").orElseThrow();
+        var fa = panel.componentLibrary().get("FA");
         var instance = panel.schematic().addInstance(fa, "U_FA", 140, 120, Facing.EAST);
         panel.schematic().setLabel(instance.id(), "STAGE0");
 
-        for (var pin : instance.pinPositions()) {
-            var port = fa.port(pin.pinId()).orElseThrow();
+        for (var pin : instance.pinPositions(fa)) {
+            var port = fa.ports().stream()
+                    .filter(candidate -> candidate.name().equals(pin.pinId()))
+                    .findFirst().orElseThrow();
             boolean expected = port.direction() == ComponentDefinition.Direction.IN;
             assertEquals(expected,
                     CanvasPanel.requiresInputWarningDot(panel.schematic(), pin),

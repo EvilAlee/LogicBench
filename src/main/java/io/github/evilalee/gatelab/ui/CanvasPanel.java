@@ -1302,12 +1302,13 @@ public final class CanvasPanel extends JPanel {
             ComponentDefinition definition = componentLibrary.get(definitionName);
             Facing facing = componentFacingByName.getOrDefault(definitionName, Facing.EAST);
             beginHistoryGesture();
-            schematic.addInstance(definition,
+            ComponentInstance placedInstance = schematic.addInstance(definition,
                     snapToGrid(world.x), snapToGrid(world.y), facing);
             commitHistoryGesture();
             componentFacingByName.put(definitionName, facing);
             selectedIds.clear();
             selectedWires.clear();
+            selectedIds.add(placedInstance.id());
             setEditMode();
             notifySelectionChanged();
             repaint();

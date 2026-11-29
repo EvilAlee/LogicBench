@@ -114,17 +114,17 @@ class SchematicWiringTest {
         Connectivity.PinPosition outPin = schematic.pinPositions().stream()
                 .filter(pin -> pin.componentId().equals(out.id()))
                 .findFirst().orElseThrow();
-        assertFalse(schematic.isOutputTapped(out));
+        assertFalse(schematic.isOutputTapped(out.id()));
 
         ComponentInstance instance = schematic.addInstance(subcircuit, 220, 100, Facing.EAST);
-        Connectivity.PinPosition instanceIn = instance.pinPositions().stream()
+        Connectivity.PinPosition instanceIn = instance.pinPositions(subcircuit).stream()
                 .filter(pin -> pin.pinId().equals("A"))
                 .findFirst().orElseThrow();
         schematic.addWire(outPin.x(), outPin.y(), instanceIn.x(), outPin.y());
         if (outPin.y() != instanceIn.y()) {
             schematic.addWire(instanceIn.x(), outPin.y(), instanceIn.x(), instanceIn.y());
         }
-        assertTrue(schematic.isOutputTapped(out),
+        assertTrue(schematic.isOutputTapped(out.id()),
                 "Output pin feeding a ComponentInstance IN port must be reported as tapped");
 
         Schematic displaySchematic = new Schematic(gates);
@@ -140,7 +140,7 @@ class SchematicWiringTest {
         if (outForDisplayPin.y() != segA.y()) {
             displaySchematic.addWire(segA.x(), outForDisplayPin.y(), segA.x(), segA.y());
         }
-        assertTrue(displaySchematic.isOutputTapped(outForDisplay),
+        assertTrue(displaySchematic.isOutputTapped(outForDisplay.id()),
                 "Output pin feeding a 7-segment display input must be reported as tapped");
     }
 }

@@ -321,22 +321,25 @@ class SchematicClipboardTest {
     }
 
     @Test
-    void repeatedPasteSeparatesLargeComponentInstancesByBoundingBoxClearance() {
-        ComponentLibrary library = ComponentLibrary.loadBundled(DEFINITIONS);
-        ComponentDefinition fa = library.definition("FA").orElseThrow();
+    void repeatedPasteSeparatesLargeComponentInstancesByBoundingBoxClearance(
+            @TempDir Path temp) {
+        ComponentLibrary library = ComponentLibrary.load(DEFINITIONS, temp);
+        ComponentDefinition fa = library.get("FA");
         Schematic schematic = new Schematic(DEFINITIONS);
         ComponentInstance original = schematic.addInstance(fa, 100, 100, Facing.EAST);
 
-        String encoded = SchematicClipboard.encode(
-                schematic, Set.of(), Set.of(original.id()), Set.of());
+        SchematicClipboard.Payload payload = SchematicClipboard.decode(
+                SchematicClipboard.encode(schematic, List.of(original.id()), List.of())
+                        .orElseThrow(),
+                DEFINITIONS, library).orElseThrow();
         SchematicClipboard.PasteResult pasted = SchematicClipboard.paste(
-                schematic, encoded, library, null, 20, 20).orElseThrow();
+                schematic, payload, library, null, 20, 20).orElseThrow();
         ComponentInstance copy = schematic.componentInstances().stream()
                 .filter(candidate -> pasted.instanceIds().contains(candidate.id()))
                 .findFirst().orElseThrow();
 
-        GateGeometry.Bounds originalBounds = original.bounds();
-        GateGeometry.Bounds copyBounds = copy.bounds();
+        GateGeometry.Bounds originalBounds = original.bounds(fa);
+        GateGeometry.Bounds copyBounds = copy.bounds(fa);
         boolean separatedWithClearance =
                 copyBounds.x() + copyBounds.width() + 10 <= originalBounds.x()
                         || originalBounds.x() + originalBounds.width() + 10 <= copyBounds.x()
@@ -348,26 +351,29 @@ class SchematicClipboardTest {
     }
 
     @Test
-    void pastingComponentInstanceAvoidsOverlappingExistingPlacedGateAndDisplayBodies() {
-        ComponentLibrary library = ComponentLibrary.loadBundled(DEFINITIONS);
-        ComponentDefinition fa = library.definition("FA").orElseThrow();
+    void pastingComponentInstanceAvoidsOverlappingExistingPlacedGateAndDisplayBodies(
+            @TempDir Path temp) {
+        ComponentLibrary library = ComponentLibrary.load(DEFINITIONS, temp);
+        ComponentDefinition fa = library.get("FA");
 
         Schematic source = new Schematic(DEFINITIONS);
         ComponentInstance sourceFa = source.addInstance(fa, 100, 100, Facing.EAST);
-        String encoded = SchematicClipboard.encode(
-                source, Set.of(), Set.of(sourceFa.id()), Set.of());
+        SchematicClipboard.Payload payload = SchematicClipboard.decode(
+                SchematicClipboard.encode(source, List.of(sourceFa.id()), List.of())
+                        .orElseThrow(),
+                DEFINITIONS, library).orElseThrow();
 
         Schematic target = new Schematic(DEFINITIONS);
         PlacedComponent gate = target.add("and", 120, 120, Facing.EAST);
         PlacedComponent display = target.add("seg7", 200, 120, Facing.EAST);
 
         SchematicClipboard.PasteResult pasted = SchematicClipboard.paste(
-                target, encoded, library, null, 20, 20).orElseThrow();
+                target, payload, library, null, 20, 20).orElseThrow();
         ComponentInstance placedInstance = target.componentInstances().stream()
                 .filter(candidate -> pasted.instanceIds().contains(candidate.id()))
                 .findFirst().orElseThrow();
 
-        GateGeometry.Bounds instanceBounds = placedInstance.bounds();
+        GateGeometry.Bounds instanceBounds = placedInstance.bounds(fa);
         for (PlacedComponent existing : List.of(gate, display)) {
             GateDef def = target.definition(existing.typeId());
             GateGeometry.Bounds raw = GateGeometry.bounds(def, existing.facing());
