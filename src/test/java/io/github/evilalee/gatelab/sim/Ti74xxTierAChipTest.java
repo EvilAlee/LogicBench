@@ -573,6 +573,103 @@ class Ti74xxTierAChipTest {
     }
 
     @Test
+    void sn7485All2048DataAndCascadeVectorsMatchTheTiComparatorTableAndReference()
+            throws IOException {
+        ComponentDefinition definition = library().get("7485");
+        Schematic schematic = new Schematic(GATES);
+        ComponentInstance chip = schematic.addInstance(definition, 300, 200, Facing.EAST);
+        Map<String, ComponentInstance.PinGeometry> pins = pins(chip, definition);
+        Map<String, String> inputIds = new HashMap<>();
+        Map<String, String> outputIds = new HashMap<>();
+        for (ComponentDefinition.Port port : definition.ports()) {
+            ComponentInstance.PinGeometry pin = pins.get(port.name());
+            if (port.direction() == ComponentDefinition.Direction.IN) {
+                addInputAt(schematic, port.name(), pin, false);
+                inputIds.put(port.name(), port.name());
+            } else {
+                addOutputAt(schematic, "probe" + port.name(), pin);
+                outputIds.put(port.name(), "probe" + port.name());
+            }
+        }
+        SchematicCompiler.CompiledCircuit compiled = SchematicCompiler.compileCircuit(schematic);
+        Simulator simulator = new Simulator(compiled.circuit());
+        Map<String, InputPinAccess> inputs = new HashMap<>();
+        for (String name : List.of("A0", "A1", "A2", "A3", "B0", "B1", "B2", "B3",
+                "A_GT_B_IN", "A_LT_B_IN", "A_EQ_B_IN", "VCC", "GND")) {
+            inputs.put(name, new InputPinAccess(compiled.inputs().get(inputIds.get(name))));
+        }
+        simulator.setInputValue(inputs.get("VCC").pin(), Value.ONE);
+        simulator.setInputValue(inputs.get("GND").pin(), Value.ZERO);
+
+        for (int vector = 0; vector < 2048; vector++) {
+            int a = vector & 0xF;
+            int b = (vector >>> 4) & 0xF;
+            int cascade = (vector >>> 8) & 0x7;
+            for (int bitIndex = 0; bitIndex < 4; bitIndex++) {
+                simulator.setInputValue(inputs.get("A" + bitIndex).pin(), bit(a, bitIndex));
+                simulator.setInputValue(inputs.get("B" + bitIndex).pin(), bit(b, bitIndex));
+            }
+            boolean greaterIn = (cascade & 0b001) != 0;
+            boolean lessIn = (cascade & 0b010) != 0;
+            boolean equalIn = (cascade & 0b100) != 0;
+            simulator.setInputValue(inputs.get("A_GT_B_IN").pin(),
+                    greaterIn ? Value.ONE : Value.ZERO);
+            simulator.setInputValue(inputs.get("A_LT_B_IN").pin(),
+                    lessIn ? Value.ONE : Value.ZERO);
+            simulator.setInputValue(inputs.get("A_EQ_B_IN").pin(),
+                    equalIn ? Value.ONE : Value.ZERO);
+            simulator.settle();
+
+            boolean expectedGreater;
+            boolean expectedLess;
+            boolean expectedEqual;
+            int comparison = Integer.compare(a, b);
+            if (comparison > 0) {
+                expectedGreater = true;
+                expectedLess = false;
+                expectedEqual = false;
+            } else if (comparison < 0) {
+                expectedGreater = false;
+                expectedLess = true;
+                expectedEqual = false;
+            } else if (equalIn) {
+                expectedGreater = false;
+                expectedLess = false;
+                expectedEqual = true;
+            } else if (greaterIn && !lessIn) {
+                expectedGreater = true;
+                expectedLess = false;
+                expectedEqual = false;
+            } else if (lessIn && !greaterIn) {
+                expectedGreater = false;
+                expectedLess = true;
+                expectedEqual = false;
+            } else if (!greaterIn && !lessIn) {
+                expectedGreater = true;
+                expectedLess = true;
+                expectedEqual = false;
+            } else {
+                expectedGreater = false;
+                expectedLess = false;
+                expectedEqual = false;
+            }
+
+            assertEquals(expectedGreater ? Value.ONE : Value.ZERO,
+                    simulator.getProbeValue(compiled.outputs().get(
+                            outputIds.get("probeA_GT_B_OUT"))),
+                    "A=" + a + ", B=" + b + ", cascade=" + cascade + ", GT");
+            assertEquals(expectedEqual ? Value.ONE : Value.ZERO,
+                    simulator.getProbeValue(compiled.outputs().get(
+                            outputIds.get("probeA_EQ_B_OUT"))),
+                    "A=" + a + ", B=" + b + ", cascade=" + cascade + ", EQ");
+            assertEquals(expectedLess ? Value.ONE : Value.ZERO,
+                    simulator.getProbeValue(compiled.outputs().get(
+                            outputIds.get("probeA_LT_B_OUT"))),
+                    "A=" + a + ", B=" + b + ", cascade=" + cascade + ", LT");
+        }
+    }
+
+    @Test
     void sn74283AllTiLowBitRowsAndAll512InputsMatchTheFourBitAdderReference()
             throws IOException {
         ComponentDefinition definition = library().get("74283");

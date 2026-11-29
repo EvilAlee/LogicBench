@@ -365,6 +365,14 @@ class AiCircuitComponentsTest {
     }
 
     @Test
+    void fourBitMagnitudeComparatorIsNotSelectedForGenericFullAdderRequest() {
+        List<String> explicitlyRequested = AiComponentCatalog.explicitlyRequestedComponents(
+                definitions(), "Build a full adder using the library component.");
+        assertTrue(explicitlyRequested.contains("FA"), explicitlyRequested.toString());
+        assertFalse(explicitlyRequested.contains("74283"), explicitlyRequested.toString());
+    }
+
+    @Test
     void componentCacheRoundTripsAndRevalidatesTheInstanceList() throws Exception {
         AiCache cache = new AiCache(directory);
         String description = "unique cached full-adder component synthesis example";

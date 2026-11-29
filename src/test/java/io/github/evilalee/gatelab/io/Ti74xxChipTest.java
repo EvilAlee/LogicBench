@@ -88,6 +88,11 @@ class Ti74xxChipTest {
                 "Σ2", 1, "B2", 2, "A2", 3, "Σ1", 4, "A1", 5,
                 "B1", 6, "C0", 7, "GND", 8, "C4", 9, "Σ4", 10,
                 "B4", 11, "A4", 12, "Σ3", 13, "A3", 14, "B3", 15, "VCC", 16));
+        expected.put("7485", pins(
+                "B3", 1, "A_LT_B_IN", 2, "A_EQ_B_IN", 3, "A_GT_B_IN", 4,
+                "A_GT_B_OUT", 5, "A_EQ_B_OUT", 6, "A_LT_B_OUT", 7, "GND", 8,
+                "B0", 9, "A0", 10, "B1", 11, "A1", 12, "A2", 13,
+                "B2", 14, "A3", 15, "VCC", 16));
         expected.put("74138", pins(
                 "A", 1, "B", 2, "C", 3, "G2A", 4, "G2B", 5,
                 "G1", 6, "Y7", 7, "GND", 8, "Y6", 9, "Y5", 10,
@@ -127,7 +132,7 @@ class Ti74xxChipTest {
             ComponentDefinition definition = library.get(entry.getKey());
             assertEquals(
                     Set.of("7442", "74138", "74139", "74148", "7447", "7448",
-                            "74283", "74151", "74153", "74157").contains(entry.getKey())
+                            "74283", "7485", "74151", "74153", "74157").contains(entry.getKey())
                             ? "DIP16" : "DIP14",
                     definition.packageType(), entry.getKey());
             assertEquals(entry.getValue(), definition.ports().stream().collect(

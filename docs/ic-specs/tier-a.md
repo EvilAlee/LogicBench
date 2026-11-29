@@ -448,7 +448,7 @@ TI page-1 note states that A1, B1, A2, B2, C0 determine Σ1, Σ2 and internal ca
 
 **Implementation:** the five output expressions are the four full-adder sum bits and carry C4, built from propagate/carry equations starting at C0. The input/output port names preserve TI's Greek Σ labels and pin numbers. The simulation regression exercises all 16 TI low-bit A1/B1/A2/B2 combinations with both C0 values (as part of the exhaustive sweep) and compares all 512 combinations of A[4:1], B[4:1], and C0 with the integer-addition reference.
 
-## 7485 — TI audit complete; implementation pending
+## 7485 — audited and implemented
 
 **TI source:** [SN7485 / SN74LS85 four-bit magnitude comparator](https://www.ti.com/lit/ds/symlink/sn74ls85.pdf), SDLS123 (March 1974, revised March 1988), page 1 (PDF page 1): DIP16 top-view pin configuration and complete function table. The drawing identifies SN7485 as N package and SN74LS85 as D or N; library uses **DIP16 (N)**.
 
@@ -496,3 +496,5 @@ The _IN and _OUT suffixes distinguish the three cascade inputs from the same-nam
 TI's page-1 description says lower-significance comparator stages connect their A>B, A<B and A=B outputs to the corresponding cascade inputs of the next, more-significant stage; the least-significant stage uses a high level at its A=B input. This is why the model must preserve the cascade rows (including the two invalid-input combinations), rather than just comparing two unsigned four-bit integers.
 
 **Regression plan:** test every pair A,B in 0..15 with all eight possible three-bit cascade-input states (2,048 vectors), comparing against a reference model: unequal A/B wins regardless of cascade values; for A=B, EQ-in=H produces EQ-out, GT-in=H with LT-in=L produces GT-out, LT-in=H with GT-in=L produces LT-out, all three cascade inputs LOW produces both GT and LT HIGH, and the remaining (H,H,L) case produces all LOW. This exhausts all table X cases and all cascade combinations.
+
+**Implementation:** the model compares the four-bit A and B words first; cascade inputs are consulted only when A=B. For equal words, A_EQ_B_IN=H asserts equal; A_GT_B_IN=H with A_LT_B_IN=L asserts greater; A_LT_B_IN=H with A_GT_B_IN=L asserts less; all three cascade inputs LOW asserts both greater and less (the TI table's specified invalid-state row); A_GT_B_IN=A_LT_B_IN=H with A_EQ_B_IN=L asserts none. The test sweeps all 16×16 word pairs and all eight cascade states (2,048 vectors), so all table X cases and cascade combinations are checked against an independent integer/reference model.

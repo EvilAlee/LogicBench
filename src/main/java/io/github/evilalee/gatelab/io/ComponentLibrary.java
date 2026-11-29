@@ -821,13 +821,49 @@ public final class ComponentLibrary {
         String sum4 = "(A4 ^ B4 ^ " + carry3 + ")";
         String carry4 = "((A4 & B4) | (" + carry3 + " & (A4 ^ B4)))";
         chips.add(expressionChip(gateDefinitions, "74283",
-                "4-bit binary full adder with carry input C0 and carry output C4",
+                "4-bit carry-propagating binary sum block with C0 carry input and C4 carry output",
                 adder283, List.of(
                         new ChipOutputExpression("Σ1", "(A1 ^ B1 ^ C0)"),
                         new ChipOutputExpression("Σ2", sum2),
                         new ChipOutputExpression("Σ3", sum3),
                         new ChipOutputExpression("Σ4", sum4),
                         new ChipOutputExpression("C4", carry4))));
+
+        List<ChipPortSpec> comparator7485 = List.of(
+                in("B3", 1), in("A_LT_B_IN", 2), in("A_EQ_B_IN", 3),
+                in("A_GT_B_IN", 4), out("A_GT_B_OUT", 5),
+                out("A_EQ_B_OUT", 6), out("A_LT_B_OUT", 7), in("GND", 8),
+                in("B0", 9), in("A0", 10), in("B1", 11), in("A1", 12),
+                in("A2", 13), in("B2", 14), in("A3", 15), in("VCC", 16));
+        String equal3 = "!(A3 ^ B3)";
+        String equal2 = "!(A2 ^ B2)";
+        String equal1 = "!(A1 ^ B1)";
+        String equal0 = "!(A0 ^ B0)";
+        String equalAll = "(" + equal3 + " & " + equal2 + " & "
+                + equal1 + " & " + equal0 + ")";
+        String greater = "((A3 & !B3) | (" + equal3 + " & A2 & !B2) | ("
+                + equal3 + " & " + equal2 + " & A1 & !B1) | ("
+                + equal3 + " & " + equal2 + " & " + equal1 + " & A0 & !B0))";
+        String less = "((!A3 & B3) | (" + equal3 + " & !A2 & B2) | ("
+                + equal3 + " & " + equal2 + " & !A1 & B1) | ("
+                + equal3 + " & " + equal2 + " & " + equal1 + " & !A0 & B0))";
+        String greaterCascade = "(" + equalAll
+                + " & !A_EQ_B_IN & A_GT_B_IN & !A_LT_B_IN)";
+        String lessCascade = "(" + equalAll
+                + " & !A_EQ_B_IN & A_LT_B_IN & !A_GT_B_IN)";
+        String tieWithoutCascade = "(" + equalAll
+                + " & !A_GT_B_IN & !A_LT_B_IN & !A_EQ_B_IN)";
+        chips.add(expressionChip(gateDefinitions, "7485",
+                "4-bit magnitude comparator with cascade inputs and greater-than, equal, less-than outputs",
+                comparator7485, List.of(
+                        new ChipOutputExpression("A_GT_B_OUT",
+                                "(" + greater + " | " + greaterCascade + " | "
+                                        + tieWithoutCascade + ")"),
+                        new ChipOutputExpression("A_EQ_B_OUT",
+                                "(" + equalAll + " & A_EQ_B_IN)"),
+                        new ChipOutputExpression("A_LT_B_OUT",
+                                "(" + less + " | " + lessCascade + " | "
+                                        + tieWithoutCascade + ")"))));
 
         List<ChipPortSpec> mux151 = List.of(
                 in("D3", 1), in("D2", 2), in("D1", 3), in("D0", 4),
