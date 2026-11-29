@@ -322,7 +322,7 @@ class SchematicClipboardTest {
 
     @Test
     void repeatedPasteSeparatesLargeComponentInstancesByBoundingBoxClearance(
-            @TempDir Path temp) {
+            @TempDir Path temp) throws Exception {
         ComponentLibrary library = ComponentLibrary.load(DEFINITIONS, temp);
         ComponentDefinition fa = library.get("FA");
         Schematic schematic = new Schematic(DEFINITIONS);
@@ -352,7 +352,7 @@ class SchematicClipboardTest {
 
     @Test
     void pastingComponentInstanceAvoidsOverlappingExistingPlacedGateAndDisplayBodies(
-            @TempDir Path temp) {
+            @TempDir Path temp) throws Exception {
         ComponentLibrary library = ComponentLibrary.load(DEFINITIONS, temp);
         ComponentDefinition fa = library.get("FA");
 
