@@ -498,3 +498,40 @@ TI's page-1 description says lower-significance comparator stages connect their 
 **Regression plan:** test every pair A,B in 0..15 with all eight possible three-bit cascade-input states (2,048 vectors), comparing against a reference model: unequal A/B wins regardless of cascade values; for A=B, EQ-in=H produces EQ-out, GT-in=H with LT-in=L produces GT-out, LT-in=H with GT-in=L produces LT-out, all three cascade inputs LOW produces both GT and LT HIGH, and the remaining (H,H,L) case produces all LOW. This exhausts all table X cases and all cascade combinations.
 
 **Implementation:** the model compares the four-bit A and B words first; cascade inputs are consulted only when A=B. For equal words, A_EQ_B_IN=H asserts equal; A_GT_B_IN=H with A_LT_B_IN=L asserts greater; A_LT_B_IN=H with A_GT_B_IN=L asserts less; all three cascade inputs LOW asserts both greater and less (the TI table's specified invalid-state row); A_GT_B_IN=A_LT_B_IN=H with A_EQ_B_IN=L asserts none. The test sweeps all 16×16 word pairs and all eight cascade states (2,048 vectors), so all table X cases and cascade combinations are checked against an independent integer/reference model.
+
+## 74280 — TI audit complete; implementation pending
+
+**TI source:** [SN74LS280 9-bit odd/even parity generator/checker](https://www.ti.com/lit/ds/symlink/sn74ls280.pdf), SDLS152 (December 1972, revised March 1988), page 1: DIP pin configuration, logic symbol and function table. SN74LS280 is offered in D or N package; library uses **DIP14 (N)**.
+
+**DIP14 N top-view pin table (TI page 1):**
+
+| Pin | Signal | Direction / behavior |
+|---:|---|---|
+| 1 | G | IN |
+| 2 | H | IN |
+| 3 | NC | no connection; no component port |
+| 4 | I | IN |
+| 5 | ΣEVEN | OUT, HIGH for an even number of HIGH inputs |
+| 6 | ΣODD | OUT, HIGH for an odd number of HIGH inputs |
+| 7 | GND | IN |
+| 8 | A | IN |
+| 9 | B | IN |
+| 10 | C | IN |
+| 11 | D | IN |
+| 12 | E | IN |
+| 13 | F | IN |
+| 14 | VCC | IN |
+
+The NC terminal at pin 3 is intentionally omitted from the ComponentDefinition ports, because it is not electrically connected.
+
+**TI function table (page 1):**
+
+| Number of HIGH inputs among A through I | ΣEVEN | ΣODD |
+|---:|---|---|
+| 0, 2, 4, 6, 8 | H | L |
+| 1, 3, 5, 7, 9 | L | H |
+
+H=HIGH, L=LOW. The outputs are complementary parity indications: ΣEVEN is HIGH exactly when the nine inputs contain an even number of HIGH values; ΣODD is HIGH exactly when the count is odd. No X/don't-care rows are specified.
+
+**Regression plan:** exhaustively test all 512 assignments of A through I. Compare ΣEVEN and ΣODD against the independent reference Integer.bitCount(mask) % 2 == 0, and verify the outputs are complementary for every vector.
+
