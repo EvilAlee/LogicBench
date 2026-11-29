@@ -78,6 +78,16 @@ class Ti74xxChipTest {
                 "0", 1, "1", 2, "2", 3, "3", 4, "4", 5, "5", 6,
                 "6", 7, "GND", 8, "7", 9, "8", 10, "9", 11,
                 "D", 12, "C", 13, "B", 14, "A", 15, "VCC", 16));
+        Map<String, Integer> sevenSegment = pins(
+                "B", 1, "C", 2, "LT", 3, "BI/RBO", 4, "RBI", 5,
+                "D", 6, "A", 7, "GND", 8, "e", 9, "d", 10,
+                "c", 11, "b", 12, "a", 13, "g", 14, "f", 15, "VCC", 16);
+        expected.put("7447", sevenSegment);
+        expected.put("7448", sevenSegment);
+        expected.put("74283", pins(
+                "Σ2", 1, "B2", 2, "A2", 3, "Σ1", 4, "A1", 5,
+                "B1", 6, "C0", 7, "GND", 8, "C4", 9, "Σ4", 10,
+                "B4", 11, "A4", 12, "Σ3", 13, "A3", 14, "B3", 15, "VCC", 16));
         expected.put("74138", pins(
                 "A", 1, "B", 2, "C", 3, "G2A", 4, "G2B", 5,
                 "G1", 6, "Y7", 7, "GND", 8, "Y6", 9, "Y5", 10,
@@ -116,7 +126,9 @@ class Ti74xxChipTest {
         for (Map.Entry<String, Map<String, Integer>> entry : expected.entrySet()) {
             ComponentDefinition definition = library.get(entry.getKey());
             assertEquals(
-                    Set.of("7442", "74138", "74139", "74148", "74151", "74153", "74157").contains(entry.getKey()) ? "DIP16" : "DIP14",
+                    Set.of("7442", "74138", "74139", "74148", "7447", "7448",
+                            "74283", "74151", "74153", "74157").contains(entry.getKey())
+                            ? "DIP16" : "DIP14",
                     definition.packageType(), entry.getKey());
             assertEquals(entry.getValue(), definition.ports().stream().collect(
                     java.util.stream.Collectors.toMap(

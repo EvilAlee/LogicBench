@@ -298,13 +298,24 @@ class CircuitDescriberTest {
 
             assertTrue(description.text().contains("TI_" + part),
                     part + " call name should be parser-safe: " + description.text());
-            assertTrue(description.text().contains("OUT_PIN_1"),
-                    part + " output references should use ordinal aliases");
+            if (part.equals("74157") || part.equals("74139")) {
+                assertTrue(description.text().contains("OUT_PIN_1"),
+                        part + " digit-leading output pins should use ordinal aliases");
+            } else {
+                assertTrue(description.text().contains(".A2"),
+                        "74148's already-valid output identifier should remain readable");
+            }
             assertFalse(description.text().contains("A/B"),
                     "slash-containing physical pin names must not leak into expressions");
-            ComponentExpressionCompiler.Compilation rebuilt =
-                    ComponentExpressionCompiler.compile(
-                            description.text(), DEFINITIONS, library.all());
+            ComponentExpressionCompiler.Compilation rebuilt;
+            try {
+                System.out.println("TI_EXPRESSION_PART=" + part + "\n" + description.text());
+                rebuilt = ComponentExpressionCompiler.compile(
+                        description.text(), DEFINITIONS, library.all());
+            } catch (RuntimeException failure) {
+                System.out.println("TI_EXPRESSION_FAILURE=" + part + ": " + failure.getMessage());
+                throw failure;
+            }
             assertEquals(1, rebuilt.schematic().componentInstances().size(), part);
             SchematicCompiler.compileCircuit(rebuilt.schematic());
         }

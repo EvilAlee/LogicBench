@@ -372,7 +372,10 @@ public final class CircuitDescriber {
         List<ComponentDefinition.Port> outputs = definition.outputPorts();
         for (int index = 0; index < outputs.size(); index++) {
             if (outputs.get(index).name().equals(physicalPortName)) {
-                return "OUT_PIN_" + (index + 1);
+                // Preserve ordinary identifiers for existing boxed components. Only map
+                // physical names that the expression grammar cannot spell.
+                return physicalPortName.matches("[A-Za-z][A-Za-z0-9_]*")
+                        ? physicalPortName : "OUT_PIN_" + (index + 1);
             }
         }
         throw new IllegalArgumentException(
