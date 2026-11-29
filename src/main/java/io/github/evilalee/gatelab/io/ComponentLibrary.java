@@ -787,6 +787,26 @@ public final class ComponentLibrary {
                 "8-to-3 priority encoder with active-low data inputs and encoded outputs",
                 priority148, priority148Rows));
 
+        List<ChipPortSpec> sevenSegmentPorts = List.of(
+                in("B", 1), in("C", 2), in("LT", 3), in("BI/RBO", 4),
+                in("RBI", 5), in("D", 6), in("A", 7), in("GND", 8),
+                out("e", 9), out("d", 10), out("c", 11), out("b", 12),
+                out("a", 13), out("g", 14), out("f", 15), in("VCC", 16));
+        String[] sevenSegmentRows = {
+                "1111110", "0110000", "1101101", "1111001",
+                "0110011", "1011011", "0011111", "1110000",
+                "1111111", "1110011", "0001101", "0011001",
+                "0100111", "1001111", "0001111", "0000000"
+        };
+        String biRboNote = "RBO output not modelled; BI/RBO acts as the blanking input; "
+                + "ripple blanking does not cascade.";
+        chips.add(expressionChip(gateDefinitions, "7447",
+                "BCD-to-seven-segment decoder with active-low outputs. " + biRboNote,
+                sevenSegmentPorts, sevenSegmentExpressions(sevenSegmentRows, true)));
+        chips.add(expressionChip(gateDefinitions, "7448",
+                "BCD-to-seven-segment decoder with active-high outputs. " + biRboNote,
+                sevenSegmentPorts, sevenSegmentExpressions(sevenSegmentRows, false)));
+
         List<ChipPortSpec> mux151 = List.of(
                 in("D3", 1), in("D2", 2), in("D1", 3), in("D0", 4),
                 out("Y", 5), out("W", 6), in("G", 7), in("GND", 8),
@@ -848,6 +868,44 @@ public final class ComponentLibrary {
                 "Quad 2-to-1 multiplexer with shared A/B select and active-low strobe",
                 mux157, mux157Outputs));
         return List.copyOf(chips);
+    }
+
+    /**
+     * Builds the T1/T2 segment equations in a,b,c,d,e,f,g order. A data-row
+     * minterm for decimal zero is additionally qualified by RBI so that RBI=L
+     * blanks zero; active-low BI/RBO blanks every segment, while LT=L lights all.
+     */
+    private static List<ChipOutputExpression> sevenSegmentExpressions(
+            String[] rows, boolean activeLowOutputs) {
+        if (rows.length != 16 || java.util.Arrays.stream(rows)
+                .anyMatch(row -> row.length() != 7 || !row.matches("[01]{7}"))) {
+            throw new IllegalArgumentException("seven-segment table must be 16 rows of seven bits");
+        }
+        List<String> digits = List.of("a", "b", "c", "d", "e", "f", "g");
+        List<String> inputBits = List.of("D", "C", "B", "A");
+        List<ChipOutputExpression> outputs = new ArrayList<>();
+        for (int segment = 0; segment < digits.size(); segment++) {
+            List<String> terms = new ArrayList<>();
+            for (int digit = 0; digit < rows.length; digit++) {
+                if (rows[digit].charAt(segment) != '1') {
+                    continue;
+                }
+                List<String> conditions = new ArrayList<>();
+                for (int bit = 3; bit >= 0; bit--) {
+                    String input = inputBits.get(3 - bit);
+                    conditions.add(((digit >>> bit) & 1) == 1 ? input : "!" + input);
+                }
+                if (digit == 0) {
+                    conditions.add("RBI");
+                }
+                terms.add("(" + String.join(" & ", conditions) + ")");
+            }
+            String decodedOn = "(" + String.join(" | ", terms) + ")";
+            String on = "(BI/RBO & (!LT | " + decodedOn + "))";
+            outputs.add(new ChipOutputExpression(
+                    digits.get(segment), activeLowOutputs ? "!(" + on + ")" : on));
+        }
+        return List.copyOf(outputs);
     }
 
     /**

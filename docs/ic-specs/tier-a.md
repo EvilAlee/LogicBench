@@ -186,7 +186,7 @@ H=HIGH, L=LOW, X=irrelevant. Input 7 has highest priority; input 0 has lowest pr
 
 **Second-source cross-check:** ST [M74HC148](https://www.st.com/resource/en/datasheet/cd00000265.pdf), document CD00000265, pages 1–2, independently confirms DIP pin assignments, active-LOW data input behavior, the same priority ordering, and all ten rows of the truth table. The ST variant is HC rather than LS, but is explicitly pin/function compatible with the 74-series 148. **Not single-source.**
 
-## 7447 — pin/function audit complete; MODEL BLOCKED (BI/RBO bidirectional)
+## 7447 — audited; implemented with BI/RBO input-only limitation
 
 **TI source:** [SN74LS47 shared SN74LS47/SN74LS48 datasheet](https://www.ti.com/lit/ds/symlink/sn74ls47.pdf), SDLS111 (March 1974, revised March 1988), page 1 package pin configuration and page 3 function table T1.
 
@@ -199,87 +199,60 @@ H=HIGH, L=LOW, X=irrelevant. Input 7 has highest priority; input 0 has lowest pr
 | 1 | B | BCD input, weight 2 |
 | 2 | C | BCD input, weight 4 |
 | 3 | LT | active-LOW lamp-test input |
-| 4 | BI/RBO | bidirectional active-LOW blanking input / ripple-blanking output |
+| 4 | BI/RBO | IN only in this model; active-LOW blanking input |
 | 5 | RBI | active-LOW ripple-blanking input |
 | 6 | D | BCD input, weight 8 |
 | 7 | A | BCD input, weight 1 |
 | 8 | GND | IN |
-| 9 | e | segment output |
-| 10 | d | segment output |
-| 11 | c | segment output |
-| 12 | b | segment output |
-| 13 | a | segment output |
-| 14 | g | segment output |
-| 15 | f | segment output |
+| 9 | e | active-LOW segment output |
+| 10 | d | active-LOW segment output |
+| 11 | c | active-LOW segment output |
+| 12 | b | active-LOW segment output |
+| 13 | a | active-LOW segment output |
+| 14 | g | active-LOW segment output |
+| 15 | f | active-LOW segment output |
 | 16 | VCC | IN |
 
-**TI function table T1 (page 3):** table columns are function, LT, RBI, D, C, B, A, BI/RBO, a, b, c, d, e, f, g. TI uses ON/OFF for segment states; since LS47 outputs are active-LOW, ON=LOW and OFF=HIGH.
+**TI function table T1 (page 3):** columns are function, LT, RBI, D C B A, BI/RBO, then a b c d e f g. Segment ON=LOW and OFF=HIGH. All sixteen BCD/invalid-code rows are recorded below in a,b,c,d,e,f,g order as ON=1 and OFF=0; the test runs each row through the flattened chip with BI/RBO=HIGH, RBI=HIGH and LT=HIGH.
 
-| Function | LT | RBI | D C B A | BI/RBO | a b c d e f g (TI ON/OFF) |
-|---:|---|---|---|---|---|
-| 0 | H | H | L L L L | H | ON ON ON ON ON ON OFF |
-| 1 | H | X | L L L H | H | OFF ON ON OFF OFF OFF OFF |
-| 2 | H | X | L L H L | H | ON ON OFF ON ON OFF ON |
-| 3 | H | X | L L H H | H | ON ON ON ON OFF OFF ON |
-| 4 | H | X | L H L L | H | OFF ON ON OFF OFF ON ON |
-| 5 | H | X | L H L H | H | ON OFF ON ON OFF ON ON |
-| 6 | H | X | L H H L | H | OFF OFF ON ON ON ON ON |
-| 7 | H | X | L H H H | H | ON ON ON OFF OFF OFF OFF |
-| 8 | H | X | H L L L | H | ON ON ON ON ON ON ON |
-| 9 | H | X | H L L H | H | ON ON ON OFF OFF ON ON |
-| 10 | H | X | H L H L | H | OFF OFF OFF ON ON OFF ON |
-| 11 | H | X | H L H H | H | OFF OFF ON ON OFF OFF ON |
-| 12 | H | X | H H L L | H | OFF ON OFF OFF OFF ON ON |
-| 13 | H | X | H H L H | H | ON OFF OFF ON OFF ON ON |
-| 14 | H | X | H H H L | H | OFF OFF OFF ON ON ON ON |
-| 15 | H | X | H H H H | H | OFF OFF OFF OFF OFF OFF OFF |
-| BI | X | X | X X X X | L | OFF OFF OFF OFF OFF OFF OFF |
-| RBI | H | L | L L L L | L | OFF OFF OFF OFF OFF OFF OFF |
-| LT | L | X | X X X X | H | ON ON ON ON ON ON ON |
+| D C B A | a b c d e f g |
+|---|---|
+| 0000 | 1111110 |
+| 0001 | 0110000 |
+| 0010 | 1101101 |
+| 0011 | 1111001 |
+| 0100 | 0110011 |
+| 0101 | 1011011 |
+| 0110 | 0011111 |
+| 0111 | 1110000 |
+| 1000 | 1111111 |
+| 1001 | 1110011 |
+| 1010 | 0001101 |
+| 1011 | 0011001 |
+| 1100 | 0100111 |
+| 1101 | 1001111 |
+| 1110 | 0001111 |
+| 1111 | 0000000 |
 
-H=HIGH, L=LOW, X=irrelevant. TI notes: BI low blanks outputs regardless of other signals; RBI low with BCD zero and LT high blanks zero and asserts RBO low; LT low turns all segments ON when BI/RBO is open/high. BI/RBO is explicitly **wire-AND logic serving as BI and/or RBO**.
+Additional TI control rows: BI/RBO=L blanks every segment; RBI=L with BCD=0000 and LT=H blanks zero; LT=L with BI/RBO=H lights every segment. H=HIGH, L=LOW, X=irrelevant.
 
 **Second-source cross-check:** Fairchild [DM74LS47](https://digsys.upc.edu/csd/chips/classic/74LS47.pdf), DS009817, pages 1–2, independently confirms the N16E DIP pin map, active-LOW open-collector segment outputs, the complete T1 truth table, and the wired-AND/cascading notes. **Not single-source.**
 
-**Model status:** Do not implement with the current component contract. BI/RBO must both accept an external LOW blanking input and sink the internally generated RBO response (wire-AND/open-collector) when RBI and BCD zero are active. ComponentDefinition.Port currently only supports one-way IN or OUT and the simulator has no released/high-impedance net driver semantics. Treating BI/RBO as IN-only or OUT-only would not implement the TI table/cascade behavior exactly.
+**Model limitation:** RBO output not modelled; BI/RBO acts as the blanking input; ripple blanking does not cascade. BI/RBO is deliberately represented as an input-only port, per the agreed reduced model. The seven segment Boolean outputs, lamp test, and RBI-zero blanking are modelled; no RBO sink/output or inter-digit cascade behavior is claimed.
 
-## 7448 — pin/function audit complete; MODEL BLOCKED (BI/RBO bidirectional)
+## 7448 — audited; implemented with BI/RBO input-only limitation
 
 **TI source:** Same [SN74LS47/SN74LS48 datasheet](https://www.ti.com/lit/ds/symlink/sn74ls47.pdf), SDLS111, page 1 package pin configuration and page 4 function table T2.
 
 **Package:** SN7448 / SN74LS48 is listed in J or N for SN7448 and D or N for SN74LS48; use **DIP16 (N)**.
 
-**DIP16 N top-view pin table:** identical to the T1 map above: 1=B, 2=C, 3=LT (active LOW), 4=BI/RBO (bidirectional active LOW), 5=RBI (active LOW), 6=D, 7=A, 8=GND, 9=e, 10=d, 11=c, 12=b, 13=a, 14=g, 15=f, 16=VCC. TI page 1 shows the pin configuration once for both device families.
+**DIP16 N top-view pin table:** identical physical mapping to 7447: 1=B, 2=C, 3=LT (active LOW), 4=BI/RBO (input-only in this model), 5=RBI (active LOW), 6=D, 7=A, 8=GND, 9=e, 10=d, 11=c, 12=b, 13=a, 14=g, 15=f, 16=VCC. Outputs are active-HIGH.
 
-**TI function table T2 (page 4):** columns are function, LT, RBI, D, C, B, A, BI/RBO, a, b, c, d, e, f, g. Unlike LS47, LS48 segment outputs are active-HIGH and have internal pull-ups.
-
-| Function | LT | RBI | D C B A | BI/RBO | a b c d e f g |
-|---:|---|---|---|---|---|---|
-| 0 | H | H | L L L L | H | H H H H H H L |
-| 1 | H | X | L L L H | H | L H H L L L L |
-| 2 | H | X | L L H L | H | H H L H H L H |
-| 3 | H | X | L L H H | H | H H H H L L H |
-| 4 | H | X | L H L L | H | L H H L L H H |
-| 5 | H | X | L H L H | H | H L H H L H H |
-| 6 | H | X | L H H L | H | L L H H H H H |
-| 7 | H | X | L H H H | H | H H H L L L L |
-| 8 | H | X | H L L L | H | H H H H H H H |
-| 9 | H | X | H L L H | H | H H H L L H H |
-| 10 | H | X | H L H L | H | L L L H H L H |
-| 11 | H | X | H L H H | H | L L H H L L H |
-| 12 | H | X | H H L L | H | L H L L L H H |
-| 13 | H | X | H H L H | H | H L L H L H H |
-| 14 | H | X | H H H L | H | L L L H H H H |
-| 15 | H | X | H H H H | H | L L L L L L L |
-| BI | X | X | X X X X | L | L L L L L L L |
-| RBI | H | L | L L L L | L | L L L L L L L |
-| LT | L | X | X X X X | H | H H H H H H H |
-
-H=HIGH, L=LOW, X=irrelevant. The same TI note semantics apply: BI low forces the segment outputs LOW; RBI low with BCD zero asserts RBO low and blanks outputs; LT low makes all segment outputs HIGH if BI/RBO is open/high. BI/RBO is a bidirectional wire-AND node.
+**TI function table T2 (page 4):** segments are ON=HIGH and OFF=LOW. The same 16 T1/T2 digit patterns in a,b,c,d,e,f,g order are implemented as active-HIGH outputs. Additional TI rows: BI/RBO=L forces all segment outputs LOW; RBI=L with BCD=0000 and LT=H blanks zero; LT=L with BI/RBO=H lights all segments HIGH. H=HIGH, L=LOW, X=irrelevant.
 
 **Second-source cross-check:** National Semiconductor [DM74LS48](https://www.hatfon.com/class/INNOVAEditor/assets/Entegreler/74LS48.pdf), TL/F/10172 (January 1992), pages 1–3, confirms the DIP pin map, active-HIGH segment outputs/pull-ups, all T2 rows and BI/RBO wired-AND blanking/ripple notes. **Not single-source.**
 
-**Model status:** Same BI/RBO INOUT/open-collector limitation as 7447. Do not create an input-only or output-only approximation.
+**Model limitation:** RBO output not modelled; BI/RBO acts as the blanking input; ripple blanking does not cascade. BI/RBO is deliberately represented as an input-only port, per the agreed reduced model. The seven segment Boolean outputs, lamp test, and RBI-zero blanking are modelled; no RBO sink/output or inter-digit cascade behavior is claimed.
 
 ## 74151 — audited; implementation pending
 

@@ -59,6 +59,13 @@ class Ti74xxTierAChipTest {
             int select, int selectedValue, boolean disabled) {
     }
 
+    private static final String[] SN7447_SEGMENT_ROWS = {
+            "1111110", "0110000", "1101101", "1111001",
+            "0110011", "1011011", "0011111", "1110000",
+            "1111111", "1110011", "0001101", "0011001",
+            "0100111", "1001111", "0001111", "0000000"
+    };
+
     private static final List<BcdRow> SN7442_FUNCTION_TABLE = List.of(
             new BcdRow(0b0000, 0),
             new BcdRow(0b0001, 1),
@@ -480,6 +487,97 @@ class Ti74xxTierAChipTest {
     }
 
     @Test
+    void sn7447And7448MatchAllSixteenTiRowsAndBlankingControlsWhenPowered()
+            throws IOException {
+        for (String part : List.of("7447", "7448")) {
+            boolean activeLow = part.equals("7447");
+            Schematic schematic = sevenSegmentFixture(part);
+            SchematicCompiler.CompiledCircuit compiled = SchematicCompiler.compileCircuit(schematic);
+            Map<String, String> inputIds = componentIdsByLabel(schematic, "input");
+            Map<String, String> outputIds = componentIdsByLabel(schematic, "output");
+            Map<String, InputPinAccess> inputs = new HashMap<>();
+            for (String name : List.of("A", "B", "C", "D", "LT", "BI/RBO", "RBI", "VCC", "GND")) {
+                inputs.put(name, new InputPinAccess(compiled.inputs().get(inputIds.get(name))));
+            }
+            simulatorPower(compiled, null);
+            Simulator simulator = new Simulator(compiled.circuit());
+            simulator.setInputValue(inputs.get("VCC").pin(), Value.ONE);
+            simulator.setInputValue(inputs.get("GND").pin(), Value.ZERO);
+            simulator.setInputValue(inputs.get("BI/RBO").pin(), Value.ONE);
+            simulator.setInputValue(inputs.get("RBI").pin(), Value.ONE);
+            simulator.setInputValue(inputs.get("LT").pin(), Value.ONE);
+
+            for (int digit = 0; digit < SN7447_SEGMENT_ROWS.length; digit++) {
+                setBcdInputs(simulator, inputs, digit);
+                simulator.settle();
+                for (int segment = 0; segment < 7; segment++) {
+                    boolean on = SN7447_SEGMENT_ROWS[digit].charAt(segment) == '1';
+                    Value expected = (on ^ activeLow) ? Value.ONE : Value.ZERO;
+                    String name = List.of("a", "b", "c", "d", "e", "f", "g").get(segment);
+                    assertEquals(expected,
+                            simulator.getProbeValue(compiled.outputs().get(outputIds.get("probe" + name))),
+                            part + " D C B A=" + Integer.toBinaryString(digit) + " segment " + name);
+                }
+            }
+
+            // RBI=L blanks only BCD zero; other BCD values remain decoded.
+            simulator.setInputValue(inputs.get("RBI").pin(), Value.ZERO);
+            setBcdInputs(simulator, inputs, 0);
+            simulator.settle();
+            assertAllSegments(simulator, compiled, outputIds, activeLow, false,
+                    part + " RBI low blanks zero");
+            setBcdInputs(simulator, inputs, 1);
+            simulator.settle();
+            for (int segment = 0; segment < 7; segment++) {
+                boolean on = SN7447_SEGMENT_ROWS[1].charAt(segment) == '1';
+                Value expected = (on ^ activeLow) ? Value.ONE : Value.ZERO;
+                String name = List.of("a", "b", "c", "d", "e", "f", "g").get(segment);
+                assertEquals(expected,
+                        simulator.getProbeValue(compiled.outputs().get(outputIds.get("probe" + name))),
+                        part + " RBI must not blank non-zero digits");
+            }
+
+            // Lamp test lights every segment when BI/RBO is high, even with RBI low.
+            simulator.setInputValue(inputs.get("LT").pin(), Value.ZERO);
+            assertAllSegments(simulator, compiled, outputIds, activeLow, true,
+                    part + " LT low lights all");
+            // BI/RBO blanking has priority over lamp test.
+            simulator.setInputValue(inputs.get("BI/RBO").pin(), Value.ZERO);
+            simulator.settle();
+            assertAllSegments(simulator, compiled, outputIds, activeLow, false,
+                    part + " BI/RBO low blanks all");
+        }
+    }
+
+    private static void simulatorPower(
+            SchematicCompiler.CompiledCircuit compiled, Object ignored) {
+        // Reserved helper argument keeps fixtures independent of simulator construction.
+    }
+
+    private static void setBcdInputs(
+            Simulator simulator, Map<String, InputPinAccess> inputs, int digit) {
+        simulator.setInputValue(inputs.get("A").pin(), bit(digit, 0));
+        simulator.setInputValue(inputs.get("B").pin(), bit(digit, 1));
+        simulator.setInputValue(inputs.get("C").pin(), bit(digit, 2));
+        simulator.setInputValue(inputs.get("D").pin(), bit(digit, 3));
+    }
+
+    private static void assertAllSegments(
+            Simulator simulator,
+            SchematicCompiler.CompiledCircuit compiled,
+            Map<String, String> outputIds,
+            boolean activeLow,
+            boolean allOn,
+            String context) {
+        Value expected = allOn == activeLow ? Value.ZERO : Value.ONE;
+        for (String name : List.of("a", "b", "c", "d", "e", "f", "g")) {
+            assertEquals(expected,
+                    simulator.getProbeValue(compiled.outputs().get(outputIds.get("probe" + name))),
+                    context + ", segment " + name);
+        }
+    }
+
+    @Test
     void sn74151PackageAndPinAssignmentsMatchTheTiDip16NTable() throws IOException {
         ComponentDefinition definition = library().get("74151");
         assertEquals("DIP16", definition.packageType());
@@ -831,6 +929,22 @@ class Ti74xxTierAChipTest {
         assertEquals((enableHigh || anyLow) ? Value.ONE : Value.ZERO,
                 simulator.getProbeValue(compiled.outputs().get(outputIds.get("probeEO"))),
                 context + ": EO");
+    }
+
+    private static Schematic sevenSegmentFixture(String part) throws IOException {
+        ComponentDefinition definition = library().get(part);
+        Schematic schematic = new Schematic(GATES);
+        ComponentInstance chip = schematic.addInstance(definition, 300, 200, Facing.EAST);
+        Map<String, ComponentInstance.PinGeometry> pins = pins(chip, definition);
+        for (ComponentDefinition.Port port : definition.ports()) {
+            ComponentInstance.PinGeometry pin = pins.get(port.name());
+            if (port.direction() == ComponentDefinition.Direction.IN) {
+                addInputAt(schematic, port.name(), pin, false);
+            } else {
+                addOutputAt(schematic, "probe" + port.name(), pin);
+            }
+        }
+        return schematic;
     }
 
     private static Schematic priorityEncoderFixture() throws IOException {
