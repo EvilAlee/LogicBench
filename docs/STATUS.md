@@ -24,6 +24,7 @@
 - PR #65 / feature-gates-and-power: production 2–5 input gate variants and VCC/GND/Constant fixed sources
 
 ## In progress
+- feature-displays: input-only Seg7 and HexDigit sinks, three-valued display decoding, active-level/colour/Name attributes, canvas rendering, expression/VHDL export ports, Tidy sink extraction, and headless tests.
 - feature-auto-wire: two-click A* orthogonal pin routing, driver checks, one-step undo, and headless router/canvas tests.
 - fix-auto-wire-branching (PR #66): net-aware pin/wire attachment and fan-out routing implemented; headless regression coverage and final CI verification in progress.
 - feature-gates-and-power: production AND/OR/NAND/NOR/XOR/XNOR 2–5 input variants, resize wire preservation, n-ary expression/VHDL export, and VCC/GND/Constant fixed sources with legacy-file migration.
@@ -42,8 +43,7 @@
 - feature-ai-16-inputs: 16-input combinational AI validation with all-row bit-parallel spec checks and deterministic real-engine cross-checks; sequential limits unchanged.
 - TI 74xx pinout note: implemented verbatim from the owner's supplied mapping; no discrepancy was identified or changed. Datasheet confirmation remains a human check, especially the listed NC positions on 7420 (3, 11) and 7430 (9, 10, 13).
 - feature-component-files: portable one-file-per-component user library, atomic writes, single-file migration, collision-aware import/export, refresh, and explorer delete/tooltip actions.
-- PR #67 / feature-chip-power: three-valued VCC/GND-dependent chip outputs, transient default-on setting, output-X diagnostics, and power-loss state retention
-- feature-ti-chips-a (PR #68, draft): 7442/74138/74139/74148/74151/74153/74157 implemented with TI-row tests; 7447/7448 audited but blocked by BI/RBO INOUT/open-collector semantics; 7483 needs an accessible TI pin table; 74283 datasheet audit recorded but implementation not present; 7485/74280/7414 not yet audited or implemented.
+- feature-chip-power: three-valued VCC/GND-dependent chip outputs, transient default-on setting, output-X diagnostics, and power-loss state retention
 
 ## Next
 1. M9a attribute table with editable labels
