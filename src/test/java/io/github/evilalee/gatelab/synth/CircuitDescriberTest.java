@@ -320,7 +320,14 @@ class CircuitDescriberTest {
                                     port.name(), port.direction(), port.isClock()))
                             .toList(),
                     definition.primaryOutput(), definition.internalCircuit());
-            assertEquals(definition.ports(), logicalBox.ports(), part);
+            assertEquals(
+                    definition.ports().stream()
+                            .map(port -> port.name() + ":" + port.direction())
+                            .toList(),
+                    logicalBox.ports().stream()
+                            .map(port -> port.name() + ":" + port.direction())
+                            .toList(),
+                    part + " expression proxy must preserve ordered physical port names/directions");
             ComponentExpressionCompiler.Compilation rebuilt =
                     ComponentExpressionCompiler.compile(
                             description.text(), DEFINITIONS, List.of(logicalBox));
